@@ -9,6 +9,7 @@ import {
   doc,
   getDocs,
   increment,
+  updateDoc,
   Timestamp,
 } from "firebase/firestore";
 import {
@@ -395,6 +396,20 @@ export const EventProvider = ({ children, app, appId, userId }) => {
     return summary;
   };
 
+  // Guarda/actualiza event.finance (informe financiero editado o armado al vuelo).
+  const saveEventFinance = async (eventId, input, fromSales) => {
+    await updateDoc(doc(db, eventsPath, eventId), {
+      finance: {
+        input,
+        fromSales,
+        calc: financeReport(input),
+        pending: false,
+        updatedAt: Timestamp.now(),
+        updatedBy: userId || null,
+      },
+    });
+  };
+
   const value = {
     currentEvent,
     events,
@@ -410,6 +425,7 @@ export const EventProvider = ({ children, app, appId, userId }) => {
     returnToWarehouse,
     createProductForEvent,
     closeEvent,
+    saveEventFinance,
   };
 
   return <EventContext.Provider value={value}>{children}</EventContext.Provider>;

@@ -178,7 +178,7 @@ export const ReportsPage = ({ app, appId }) => {
       )}
 
       {/* Evento cerrado: informe de cierre */}
-      {selectedEvent?.status === "closed" && <EventReport event={selectedEvent} />}
+      {selectedEvent?.status === "closed" && <EventReport event={selectedEvent} app={app} appId={appId} />}
 
       {/* Evento abierto: métricas en vivo */}
       {selectedEventId && selectedEvent?.status !== "closed" && (

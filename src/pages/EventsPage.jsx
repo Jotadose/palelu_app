@@ -65,7 +65,7 @@ export const EventsPage = ({ onNavigate, app, appId }) => {
 
   const reportEvent = events.find((e) => e.id === reportEventId);
   if (reportEvent && reportEvent.status === "closed") {
-    return <EventReport event={reportEvent} onBack={() => setReportEventId(null)} />;
+    return <EventReport event={reportEvent} onBack={() => setReportEventId(null)} app={app} appId={appId} />;
   }
 
   return (

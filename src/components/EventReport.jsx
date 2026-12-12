@@ -2,6 +2,9 @@ import React, { useState, useEffect } from "react";
 import { useEvent } from "../contexts/EventContext";
 import { useToast } from "../contexts/ToastContext";
 import { ArrowLeftIcon, PrinterIcon, CopyIcon } from "./Icons";
+import { FinanceSection } from "./FinanceSection";
+import { useFinanceSettings } from "../hooks/useFinanceSettings";
+import { buildFinanceInput, fromSalesOf } from "../lib/finance";
 import { buildEventSummary, formatCLP, summaryToText } from "../lib/inventoryMath";
 
 const paymentLabels = {
@@ -29,9 +32,10 @@ const Kpi = ({ title, value, hint, tone = "text-gray-800" }) => (
 );
 
 // Informe de cierre. Lee event.summary; si el evento es viejo, lo calcula al vuelo.
-export const EventReport = ({ event, onBack }) => {
+export const EventReport = ({ event, onBack, app, appId }) => {
   const { showToast } = useToast();
-  const { fetchEventInventory, fetchEventOrders } = useEvent();
+  const { fetchEventInventory, fetchEventOrders, saveEventFinance } = useEvent();
+  const { settings: financeSettings, save: saveFinanceSettings } = useFinanceSettings(app, appId);
   const [computed, setComputed] = useState(null);
   const [error, setError] = useState(false);
 
@@ -117,6 +121,29 @@ export const EventReport = ({ event, onBack }) => {
   return (
     <div className="space-y-4 report-print">
       {header}
+
+      {(() => {
+        const saved = event.finance;
+        const fromSales = saved?.fromSales || fromSalesOf(s.sales.byPayment);
+        const initialInput = saved?.input || buildFinanceInput(fromSales, {}, financeSettings);
+        return (
+          <FinanceSection
+            key={`${event.id}-${saved?.updatedAt?.toMillis?.() || "nuevo"}`}
+            partido={event.name}
+            fecha={event.date}
+            initialInput={initialInput}
+            fromSales={fromSales}
+            settings={financeSettings}
+            onSaveSettings={saveFinanceSettings}
+            followSettings={!saved}
+            unsaved={!saved}
+            pending={!!saved?.pending}
+            onSave={(input) => saveEventFinance(event.id, input, fromSales)}
+          />
+        );
+      })()}
+
+      <h3 className="text-lg font-bold text-gray-800 pt-2">Detalle de productos</h3>
 
       <div className="bg-gradient-to-r from-pink-500 to-rose-500 rounded-xl p-4 text-white print:bg-none print:text-black">
         <h2 className="text-xl font-bold">{event.name}</h2>
