@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useEvent } from "../contexts/EventContext";
 import { EventLoadModal } from "../components/EventLoadModal";
 import { EventCloseModal } from "../components/EventCloseModal";
+import { EventReport } from "../components/EventReport";
 import { Modal, Button, StatCard } from "../components/UI";
 import {
   PlusCircleIcon,
@@ -24,12 +25,14 @@ export const EventsPage = () => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showCloseModal, setShowCloseModal] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState(null);
+  const [reportEventId, setReportEventId] = useState(null);
 
   const openEvents = events.filter((e) => e.status === "open");
   const closedEvents = events.filter((e) => e.status === "closed");
 
   const handleCloseEvent = async (eventId, counted) => {
     await closeEvent(eventId, counted);
+    setReportEventId(eventId); // al cerrar, se muestra el informe
   };
 
   const formatDate = (timestamp) => {
@@ -42,16 +45,17 @@ export const EventsPage = () => {
     });
   };
 
-  // Calcular stats de un evento
-  const getEventStats = (event) => {
-    if (event.status === "closed") {
-      return {
-        ventas: event.totals?.ventasTotales || 0,
-        productosVendidos: event.productsSold || 0,
-      };
-    }
-    return { ventas: 0, productosVendidos: 0 };
-  };
+  // Stats de un evento cerrado (desde su summary)
+  const getEventStats = (event) => ({
+    ventas: event.summary?.sales?.gross || 0,
+    ganancia: event.summary?.profit,
+    productosVendidos: event.summary?.units?.sold || 0,
+  });
+
+  const reportEvent = events.find((e) => e.id === reportEventId);
+  if (reportEvent && reportEvent.status === "closed") {
+    return <EventReport event={reportEvent} onBack={() => setReportEventId(null)} />;
+  }
 
   return (
     <div className="space-y-4 sm:space-y-6 pb-safe">
@@ -197,9 +201,10 @@ export const EventsPage = () => {
             {closedEvents.map((event) => {
               const stats = getEventStats(event);
               return (
-                <div
+                <button
                   key={event.id}
-                  className="p-4 active:bg-gray-50"
+                  onClick={() => setReportEventId(event.id)}
+                  className="w-full text-left p-4 active:bg-gray-50"
                 >
                   <div className="flex items-start justify-between">
                     <div>
@@ -213,8 +218,13 @@ export const EventsPage = () => {
                       <p className="text-sm font-bold text-green-600">
                         ${stats.ventas.toLocaleString("es-CL")}
                       </p>
+                      {stats.ganancia !== undefined && (
+                        <p className="text-xs font-medium text-gray-700">
+                          Ganancia ${stats.ganancia.toLocaleString("es-CL")}
+                        </p>
+                      )}
                       <p className="text-xs text-gray-500">
-                        {stats.productosVendidos} vendidos
+                        {stats.productosVendidos} vendidos · ver informe
                       </p>
                     </div>
                   </div>
@@ -223,7 +233,7 @@ export const EventsPage = () => {
                       Cerrado: {formatDate(event.closedAt)}
                     </p>
                   )}
-                </div>
+                </button>
               );
             })}
           </div>

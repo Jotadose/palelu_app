@@ -7,7 +7,8 @@ import {
   onSnapshot,
 } from "firebase/firestore";
 import { useEvent } from "../contexts/EventContext";
-import { StatCard, Button } from "../components/UI";
+import { StatCard } from "../components/UI";
+import { EventReport } from "../components/EventReport";
 import {
   DollarSignIcon,
   ShoppingCartIcon,
@@ -176,8 +177,11 @@ export const ReportsPage = ({ app, appId }) => {
         </div>
       )}
 
-      {/* Reportes del evento */}
-      {selectedEventId && (
+      {/* Evento cerrado: informe de cierre */}
+      {selectedEvent?.status === "closed" && <EventReport event={selectedEvent} />}
+
+      {/* Evento abierto: métricas en vivo */}
+      {selectedEventId && selectedEvent?.status !== "closed" && (
         <>
           {/* Info del evento */}
           <div className="bg-gradient-to-r from-pink-500 to-rose-500 rounded-xl p-4 text-white">

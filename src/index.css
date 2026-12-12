@@ -202,3 +202,15 @@ textarea {
 :focus-visible {
   @apply outline-2 outline-offset-2 outline-primary;
 }
+
+/* Impresión del informe: oculta la navegación y los botones */
+@media print {
+  .no-print,
+  header,
+  nav {
+    display: none !important;
+  }
+  body {
+    background: white !important;
+  }
+}

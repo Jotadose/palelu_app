@@ -82,7 +82,7 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
   return (
     <CashSessionProvider app={app} appId={appId} userId={user?.uid}>
       <div className="min-h-screen bg-gray-50 font-sans">
-        <header className="bg-gradient-to-r from-pink-500 to-pink-400 shadow-lg sticky top-0 z-40 text-white">
+        <header className="no-print bg-gradient-to-r from-pink-500 to-pink-400 shadow-lg sticky top-0 z-40 text-white">
           <div className="max-w-7xl mx-auto px-3 py-3 flex justify-between items-center">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center">
@@ -129,7 +129,7 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
           </div>
         </main>
 
-        <nav className="sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50">
+        <nav className="no-print sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50">
           <div className="flex">
             <BottomNavButton active={page === "sales"} onClick={() => setPage("sales")} icon={ShoppingCartIcon} label="Venta" />
             <BottomNavButton active={page === "inventory"} onClick={() => setPage("inventory")} icon={PackageIcon} label="Inventario" />
