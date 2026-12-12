@@ -1,6 +1,11 @@
 import React, { useState } from "react";
 import { initializeApp } from "firebase/app";
-import { setLogLevel } from "firebase/firestore";
+import {
+  setLogLevel,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from "firebase/firestore";
 
 import { firebaseConfig } from "./firebaseConfig";
 
@@ -17,6 +22,8 @@ import { EventsPage } from "./pages/EventsPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { ReportsPage } from "./pages/ReportsPage";
 
+import { ConnectionBadge } from "./components/ConnectionBadge";
+
 import {
   ShoppingCartIcon,
   PackageIcon,
@@ -32,6 +39,16 @@ try {
   appId = firebaseConfig.appId;
   app = initializeApp(firebaseConfig);
   setLogLevel("error");
+  // Caché persistente (IndexedDB): las ventas se encolan sin señal y se suben solas.
+  // Debe ejecutarse antes de cualquier getFirestore(app). Si falla (navegador sin
+  // IndexedDB, o ya inicializado), getFirestore() usa la configuración por defecto.
+  try {
+    initializeFirestore(app, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    });
+  } catch (error) {
+    console.warn("Caché sin conexión no disponible, se usa la configuración por defecto.", error);
+  }
 } catch (error) {
   console.error("Error al inicializar Firebase.", error);
 }
@@ -93,7 +110,8 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
                 <p className="text-xs text-white/70">Punto de Venta</p>
               </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <ConnectionBadge app={app} appId={appId} enabled={!!user?.uid} />
               {currentEvent && (
                 <div className="hidden md:flex items-center gap-1 bg-white/20 px-2 py-1 rounded-full text-xs">
                   <span className="w-2 h-2 bg-red-400 rounded-full animate-pulse"></span>

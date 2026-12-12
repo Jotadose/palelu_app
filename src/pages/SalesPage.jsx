@@ -452,7 +452,13 @@ const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, ev
         }
       });
 
-      await batch.commit();
+      // Sin conexión, commit() no resuelve hasta que el servidor confirma. La escritura
+      // ya quedó en la caché local (y en la cola), así que no se espera: la caja sigue
+      // y el indicador del header muestra las ventas por subir.
+      batch.commit().catch((error) => {
+        console.error("El servidor rechazó la venta:", error);
+        showToast("Una venta no se pudo sincronizar. Revisa tus permisos o conexión.", "error");
+      });
 
       showToast("¡Venta registrada con éxito!");
       onSaleComplete({ id: orderRef.id, ...orderData });
