@@ -25,6 +25,8 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { ConnectionBadge } from "./components/ConnectionBadge";
 import { DeviceSettingsModal } from "./components/DeviceSettingsModal";
 import { TicketPrint } from "./components/TicketPrint";
+import { useDeviceSettings } from "./hooks/useDeviceSettings";
+import { DeliveryPage } from "./pages/DeliveryPage";
 
 import {
   ShoppingCartIcon,
@@ -35,6 +37,7 @@ import {
   ChartIcon,
   ReceiptIcon,
   SettingsIcon,
+  CheckCircleIcon,
 } from "./components/Icons";
 
 let app, appId;
@@ -99,6 +102,10 @@ const AppWithProviders = ({ user, onLogout }) => {
 const AppContent = ({ user, onLogout, page, setPage }) => {
   const { currentEvent } = useEvent();
   const [showSettings, setShowSettings] = useState(false);
+  const { settings } = useDeviceSettings();
+  const showDelivery = settings.showDeliveryQueue;
+  // Si se apaga la cola estando en esa pantalla, se vuelve a Venta
+  if (page === "delivery" && !showDelivery) page = "sales";
 
   return (
     <CashSessionProvider app={app} appId={appId} userId={user?.uid}>
@@ -148,6 +155,9 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
               <DesktopNavButton active={page === "purchases"} onClick={() => setPage("purchases")} icon={ReceiptIcon}>Compras</DesktopNavButton>
               <DesktopNavButton active={page === "reports"} onClick={() => setPage("reports")} icon={ChartIcon}>Reportes</DesktopNavButton>
               <DesktopNavButton active={page === "cash"} onClick={() => setPage("cash")} icon={CashRegisterIcon}>Caja</DesktopNavButton>
+              {showDelivery && (
+                <DesktopNavButton active={page === "delivery"} onClick={() => setPage("delivery")} icon={CheckCircleIcon}>Entregas</DesktopNavButton>
+              )}
             </nav>
           </div>
 
@@ -158,6 +168,7 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
             {page === "purchases" && <PurchasesPage app={app} appId={appId} />}
             {page === "reports" && <ReportsPage app={app} appId={appId} />}
             {page === "cash" && <CashRegisterPage app={app} appId={appId} />}
+            {page === "delivery" && <DeliveryPage app={app} appId={appId} />}
           </div>
         </main>
 
@@ -168,6 +179,9 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
             <BottomNavButton active={page === "events"} onClick={() => setPage("events")} icon={CalendarIcon} label="Eventos" />
             <BottomNavButton active={page === "purchases"} onClick={() => setPage("purchases")} icon={ReceiptIcon} label="Compras" />
             <BottomNavButton active={page === "cash"} onClick={() => setPage("cash")} icon={CashRegisterIcon} label="Caja" />
+            {showDelivery && (
+              <BottomNavButton active={page === "delivery"} onClick={() => setPage("delivery")} icon={CheckCircleIcon} label="Entregas" />
+            )}
           </div>
         </nav>
       </div>

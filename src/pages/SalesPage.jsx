@@ -547,6 +547,7 @@ const SalesForm = ({ userId, products, masterProducts = [], rankOrders = [], onS
         sessionId: sessionId || null,
         eventId: eventId || null,
         eventName: eventName || null,
+        ...(settings.showDeliveryQueue && { deliveryStatus: "pendiente" }),
         status: "completed",
         createdAt: Timestamp.now(),
         ...(paymentMethod === "efectivo" && cashData && {
