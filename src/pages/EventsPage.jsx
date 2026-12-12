@@ -12,9 +12,10 @@ import {
   XCircleIcon,
   LockIcon,
   UnlockIcon,
+  ChartIcon,
 } from "../components/Icons";
 
-export const EventsPage = () => {
+export const EventsPage = ({ onNavigate }) => {
   const {
     currentEvent,
     events,
@@ -78,9 +79,10 @@ export const EventsPage = () => {
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-800">🎉 Eventos</h1>
           <p className="text-text-secondary text-sm sm:text-base">
-            Gestión de eventos con inventario aislado
+            Lo que sacas de bodega, vendes y devuelves
           </p>
         </div>
+        <div className="w-full sm:w-auto flex flex-col gap-2">
         <button
           onClick={() => setShowCreateModal(true)}
           disabled={currentEvent !== null}
@@ -93,6 +95,16 @@ export const EventsPage = () => {
           <PlusCircleIcon className="w-6 h-6" />
           <span>Nuevo Evento</span>
         </button>
+        {onNavigate && (
+          <button
+            onClick={() => onNavigate("reports")}
+            className="sm:hidden flex items-center justify-center gap-2 px-4 py-3 text-pink-700 bg-pink-100 rounded-xl font-medium active:bg-pink-200 touch-target"
+          >
+            <ChartIcon className="w-5 h-5" />
+            Ver reportes
+          </button>
+        )}
+        </div>
       </div>
 
       {/* Evento activo */}

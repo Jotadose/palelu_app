@@ -436,7 +436,66 @@ const MermaModal = ({ isOpen, onClose, product, eventId, appId, db, onSuccess })
   );
 };
 
-// Formulario para producto del maestro (reutilizado)
+// Devolver a bodega unidades que están en el evento (por si se llevó de más)
+const ReturnModal = ({ product, onClose }) => {
+  const { showToast } = useToast();
+  const { returnToWarehouse } = useEvent();
+  const [quantity, setQuantity] = useState(1);
+  const [isLoading, setIsLoading] = useState(false);
+
+  if (!product) return null;
+  const max = product.stock || 0;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (isLoading || quantity < 1 || quantity > max) return;
+    setIsLoading(true);
+    try {
+      await returnToWarehouse(product.productId, quantity);
+      showToast(`Devueltas ${quantity} ${product.name} a bodega`);
+      setQuantity(1);
+      onClose();
+    } catch (error) {
+      console.error("Error devolviendo a bodega:", error);
+      showToast("No se pudo devolver a bodega", "error");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <Modal isOpen onClose={onClose} title="↩️ Devolver a bodega" size="sm">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <p className="text-sm text-gray-600">
+          <b>{product.name}</b>: quedan {max} en el evento.
+        </p>
+        <input
+          type="number"
+          value={quantity}
+          min="1"
+          max={max}
+          inputMode="numeric"
+          onChange={(e) => setQuantity(Math.max(1, Math.min(max, parseInt(e.target.value) || 1)))}
+          className="w-full px-4 py-3 text-lg font-bold text-center border-2 border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500"
+        />
+        <div className="flex gap-3">
+          <button type="button" onClick={onClose} className="flex-1 px-4 py-3 font-medium text-gray-700 bg-gray-100 rounded-xl touch-target">
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={isLoading || max < 1}
+            className="flex-1 px-4 py-3 font-medium text-white bg-pink-600 rounded-xl disabled:bg-pink-300 touch-target"
+          >
+            {isLoading ? "Devolviendo..." : "Devolver"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+};
+
+// Formulario de producto de bodega
 const ProductForm = ({ onClose, appId, db, productToEdit }) => {
   const { showToast } = useToast();
   const { user } = useAuth();
@@ -671,16 +730,18 @@ export const InventoryPage = ({ app, appId }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [mermaModalOpen, setMermaModalOpen] = useState(false);
   const [productForMerma, setProductForMerma] = useState(null);
-  const [inventoryView, setInventoryView] = useState("maestro");
+  const [viewState, setInventoryView] = useState("maestro");
+  const inventoryView = isEventActive ? viewState : "maestro";
+  const [productToReturn, setProductToReturn] = useState(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showCreateEventProductModal, setShowCreateEventProductModal] = useState(false);
 
   const displayProducts = useMemo(() => {
-    if (inventoryView === "evento" && isEventActive && eventInventory.length > 0) {
+    if (inventoryView === "evento") {
       return eventInventory;
     }
     return products;
-  }, [inventoryView, isEventActive, eventInventory, products]);
+  }, [inventoryView, eventInventory, products]);
 
   const openMermaModal = (product) => {
     setProductForMerma(product);
@@ -721,7 +782,6 @@ export const InventoryPage = ({ app, appId }) => {
   };
 
   const openAddToEventModal = () => {
-    // Mostrar opciones: importar del maestro O crear producto exclusivo
     setShowImportModal(true);
   };
 
@@ -755,6 +815,8 @@ export const InventoryPage = ({ app, appId }) => {
         onSuccess={() => setProductForMerma(null)}
       />
 
+      <ReturnModal product={productToReturn} onClose={() => setProductToReturn(null)} />
+
       <EventLoadModal isOpen={showImportModal} onClose={() => setShowImportModal(false)} mode="add" />
 
       <CreateEventProductModal
@@ -764,8 +826,8 @@ export const InventoryPage = ({ app, appId }) => {
 
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800">📦 Inventario</h1>
-          <p className="text-gray-500 text-sm">Gestiona tus productos</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800">📦 Bodega</h1>
+          <p className="text-gray-500 text-sm">Productos, stock y costos</p>
         </div>
         {/* Selector de vista */}
         {currentEvent && isEventActive && (
@@ -778,7 +840,7 @@ export const InventoryPage = ({ app, appId }) => {
                   : "text-gray-500"
               }`}
             >
-              🏠 Maestro
+              🏠 Bodega
             </button>
             <button
               onClick={() => setInventoryView("evento")}
@@ -796,7 +858,7 @@ export const InventoryPage = ({ app, appId }) => {
 
       {inventoryView === "evento" && currentEvent && (
         <div className="bg-pink-50 border border-pink-200 rounded-xl p-3 flex items-center gap-2">
-          <span className="text-sm">📦 Inventario de:</span>
+          <span className="text-sm">🎉 En el evento:</span>
           <span className="font-bold text-pink-700">{currentEvent.name}</span>
           <span className="text-xs text-gray-500">
             ({eventInventory.reduce((sum, p) => sum + (p.stock || 0), 0)} unid.)
@@ -817,38 +879,24 @@ export const InventoryPage = ({ app, appId }) => {
           <SearchIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
         </div>
 
-        {/* Botón principal con dropdown para evento */}
+        {/* Acciones del evento (botones explícitos, sin hover) */}
         {inventoryView === "evento" && currentEvent ? (
-          <div className="relative group">
+          <div className="flex gap-2 flex-shrink-0">
             <button
-              className="flex-shrink-0 flex items-center gap-2 px-4 py-3 text-base font-medium text-white bg-pink-600 rounded-xl shadow-lg active:bg-pink-700 transition-all touch-target"
+              onClick={openAddToEventModal}
+              className="flex items-center gap-2 px-3 py-3 text-sm font-medium text-white bg-pink-600 rounded-xl shadow-lg active:bg-pink-700 touch-target"
+            >
+              <CopyIcon className="w-5 h-5" />
+              <span>Cargar más</span>
+            </button>
+            <button
+              onClick={openCreateEventProductModal}
+              className="flex items-center gap-2 px-3 py-3 text-sm font-medium text-pink-700 bg-pink-100 rounded-xl active:bg-pink-200 touch-target"
+              title="Producto nuevo"
             >
               <PlusCircleIcon className="w-5 h-5" />
-              <span className="hidden sm:inline">Agregar</span>
+              <span className="hidden sm:inline">Producto nuevo</span>
             </button>
-            {/* Dropdown */}
-            <div className="absolute right-0 top-full mt-2 w-56 bg-white rounded-xl shadow-lg border border-gray-200 z-50 hidden group-hover:block">
-              <button
-                onClick={openAddToEventModal}
-                className="w-full px-4 py-3 text-left hover:bg-gray-50 flex items-center gap-3 rounded-t-xl"
-              >
-                <CopyIcon className="w-5 h-5 text-blue-500" />
-                <div>
-                  <p className="font-medium text-sm">📥 Cargar desde bodega</p>
-                  <p className="text-xs text-gray-500">Llevar más productos al evento</p>
-                </div>
-              </button>
-              <button
-                onClick={openCreateEventProductModal}
-                className="w-full px-4 py-3 text-left hover:bg-gray-50 flex items-center gap-3 rounded-b-xl"
-              >
-                <PlusCircleIcon className="w-5 h-5 text-green-500" />
-                <div>
-                  <p className="font-medium text-sm">🆕 Producto nuevo</p>
-                  <p className="text-xs text-gray-500">Se crea en bodega y se carga al evento</p>
-                </div>
-              </button>
-            </div>
           </div>
         ) : (
           <button
@@ -867,15 +915,15 @@ export const InventoryPage = ({ app, appId }) => {
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/>
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/>
           </svg>
-          Cargando inventario...
+          Cargando bodega...
         </div>
       ) : Object.keys(groupedProducts).length === 0 ? (
         <div className="text-center py-16 px-4 bg-white rounded-xl shadow-md">
           <h3 className="text-xl font-medium text-gray-700">
-            {searchTerm ? "No se encontraron productos" : "Tu inventario está vacío"}
+            {searchTerm ? "No se encontraron productos" : inventoryView === "evento" ? "El evento aún no tiene productos" : "Tu bodega está vacía"}
           </h3>
           <p className="mt-2 text-gray-500">
-            {searchTerm ? "Intenta con otra búsqueda." : "¡Agrega tu primer producto para empezar a vender!"}
+            {searchTerm ? "Intenta con otra búsqueda." : inventoryView === "evento" ? "Usa \"Cargar más\" para llevar productos desde bodega." : "¡Agrega tu primer producto para empezar a vender!"}
           </p>
         </div>
       ) : (
@@ -909,6 +957,9 @@ export const InventoryPage = ({ app, appId }) => {
                               )}
                             </p>
                             <p className="text-sm text-pink-600 font-bold">${product.price?.toLocaleString("es-CL")}</p>
+                            {inventoryView === "evento" && (
+                              <p className="text-xs text-gray-500">llevé {product.taken} · vendí {product.sold} · quedan {product.stock}</p>
+                            )}
                           </div>
                           <div className="text-right">
                             <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold ${product.stock <= 5 ? "bg-red-100 text-red-600" : "bg-green-100 text-green-600"}`}>
@@ -919,6 +970,9 @@ export const InventoryPage = ({ app, appId }) => {
                         <div className="flex gap-2 mt-2">
                           {inventoryView === "maestro" && (
                             <button onClick={() => { setProductToEdit(product); setIsModalOpen(true); }} className="text-xs text-blue-600 hover:underline">Editar</button>
+                          )}
+                          {inventoryView === "evento" && (
+                            <button onClick={() => setProductToReturn(product)} className="text-xs text-blue-600 hover:underline">Devolver a bodega</button>
                           )}
                           <button onClick={() => openMermaModal({ ...product, isEventProduct: inventoryView === "evento" })} className="text-xs text-red-600 hover:underline">Merma</button>
                         </div>
@@ -958,6 +1012,9 @@ export const InventoryPage = ({ app, appId }) => {
                                   <span className="ml-2 text-[10px] font-medium bg-yellow-100 text-yellow-700 px-1.5 py-0.5 rounded-full align-middle">sin costo</span>
                                 )}
                               </p>
+                              {inventoryView === "evento" && (
+                                <p className="text-xs text-gray-500">llevé {product.taken} · vendí {product.sold}</p>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -973,6 +1030,9 @@ export const InventoryPage = ({ app, appId }) => {
                               <button onClick={() => { setProductToEdit(product); setIsModalOpen(true); }} className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg" title="Editar">
                                 <EditIcon className="w-4 h-4" />
                               </button>
+                            )}
+                            {inventoryView === "evento" && (
+                              <button onClick={() => setProductToReturn(product)} className="px-2 text-xs text-blue-600 hover:bg-blue-50 rounded-lg">Devolver</button>
                             )}
                             <button onClick={() => openMermaModal({ ...product, isEventProduct: inventoryView === "evento" })} className="p-2 text-red-600 hover:bg-red-50 rounded-lg" title="Registrar merma">
                               <TrendingDownIcon className="w-4 h-4" />

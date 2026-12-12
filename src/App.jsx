@@ -111,7 +111,7 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
           <div className="hidden sm:block bg-white rounded-lg shadow p-4 mb-6">
             <nav className="flex space-x-2">
               <DesktopNavButton active={page === "sales"} onClick={() => setPage("sales")} icon={ShoppingCartIcon}>Venta</DesktopNavButton>
-              <DesktopNavButton active={page === "inventory"} onClick={() => setPage("inventory")} icon={PackageIcon}>Inventario</DesktopNavButton>
+              <DesktopNavButton active={page === "inventory"} onClick={() => setPage("inventory")} icon={PackageIcon}>Bodega</DesktopNavButton>
               <DesktopNavButton active={page === "events"} onClick={() => setPage("events")} icon={CalendarIcon}>Eventos</DesktopNavButton>
               <DesktopNavButton active={page === "purchases"} onClick={() => setPage("purchases")} icon={ReceiptIcon}>Compras</DesktopNavButton>
               <DesktopNavButton active={page === "reports"} onClick={() => setPage("reports")} icon={ChartIcon}>Reportes</DesktopNavButton>
@@ -122,7 +122,7 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
           <div>
             {page === "sales" && <SalesPage app={app} appId={appId} />}
             {page === "inventory" && <InventoryPage app={app} appId={appId} />}
-            {page === "events" && <EventsPage />}
+            {page === "events" && <EventsPage onNavigate={setPage} />}
             {page === "purchases" && <PurchasesPage app={app} appId={appId} />}
             {page === "reports" && <ReportsPage app={app} appId={appId} />}
             {page === "cash" && <CashRegisterPage app={app} appId={appId} />}
@@ -132,7 +132,7 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
         <nav className="no-print sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50">
           <div className="flex">
             <BottomNavButton active={page === "sales"} onClick={() => setPage("sales")} icon={ShoppingCartIcon} label="Venta" />
-            <BottomNavButton active={page === "inventory"} onClick={() => setPage("inventory")} icon={PackageIcon} label="Inventario" />
+            <BottomNavButton active={page === "inventory"} onClick={() => setPage("inventory")} icon={PackageIcon} label="Bodega" />
             <BottomNavButton active={page === "events"} onClick={() => setPage("events")} icon={CalendarIcon} label="Eventos" />
             <BottomNavButton active={page === "purchases"} onClick={() => setPage("purchases")} icon={ReceiptIcon} label="Compras" />
             <BottomNavButton active={page === "cash"} onClick={() => setPage("cash")} icon={CashRegisterIcon} label="Caja" />
