@@ -7,6 +7,7 @@ import {
   doc,
   writeBatch,
   increment,
+  deleteField,
 } from "firebase/firestore";
 import { useToast } from "../contexts/ToastContext";
 import { useAuth } from "../contexts/AuthContext";
@@ -15,6 +16,7 @@ import { compressImage, convertToBase64 } from "../lib/images";
 import { addMovement, eventInventoryPath, productsPath } from "../lib/stockOps";
 import { Modal } from "../components/UI";
 import { EventLoadModal } from "../components/EventLoadModal";
+import { BarcodeField } from "../components/BarcodeField";
 import {
   SearchIcon,
   PlusCircleIcon,
@@ -46,6 +48,7 @@ const CreateEventProductModal = ({ isOpen, onClose }) => {
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("");
   const [cost, setCost] = useState("");
+  const [barcode, setBarcode] = useState("");
   const [category, setCategory] = useState("Otros");
   const [imageUrl, setImageUrl] = useState("");
   const [imagePreview, setImagePreview] = useState("");
@@ -108,6 +111,7 @@ const CreateEventProductModal = ({ isOpen, onClose }) => {
         cost: parseFloat(cost) || 0,
         category,
         imageUrl: imageUrl.trim(),
+        barcode: barcode.trim() || undefined,
         quantity: parseInt(stock, 10),
       });
 
@@ -189,6 +193,8 @@ const CreateEventProductModal = ({ isOpen, onClose }) => {
             className="mt-1 block w-full px-4 py-3 text-base bg-white border border-gray-300 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-pink-500 touch-target"
           />
         </div>
+
+        <BarcodeField value={barcode} onChange={setBarcode} />
 
         {/* Categoría */}
         <div>
@@ -496,7 +502,7 @@ const ReturnModal = ({ product, onClose }) => {
 };
 
 // Formulario de producto de bodega
-const ProductForm = ({ onClose, appId, db, productToEdit }) => {
+const ProductForm = ({ onClose, appId, db, productToEdit, products = [] }) => {
   const { showToast } = useToast();
   const { user } = useAuth();
   const isEditing = !!productToEdit?.id;
@@ -505,6 +511,7 @@ const ProductForm = ({ onClose, appId, db, productToEdit }) => {
   const [price, setPrice] = useState(productToEdit?.price?.toString() || "");
   const [stock, setStock] = useState(productToEdit?.stock?.toString() || "");
   const [cost, setCost] = useState(productToEdit?.cost ? productToEdit.cost.toString() : "");
+  const [barcode, setBarcode] = useState(productToEdit?.barcode || "");
   const [category, setCategory] = useState(productToEdit?.category || "Otros");
   const [imageUrl, setImageUrl] = useState(productToEdit?.imageUrl || "");
   const [imagePreview, setImagePreview] = useState(productToEdit?.imageUrl || "");
@@ -563,6 +570,7 @@ const ProductForm = ({ onClose, appId, db, productToEdit }) => {
         imageUrl: imageUrl.trim(),
         active: true,
         ...(cost !== "" && { cost: parseFloat(cost) || 0 }),
+        ...(barcode.trim() && { barcode: barcode.trim() }),
       };
       const collectionPath = productsPath(appId);
       const batch = writeBatch(db);
@@ -571,6 +579,7 @@ const ProductForm = ({ onClose, appId, db, productToEdit }) => {
         const diff = newStock - (productToEdit.stock || 0);
         batch.update(doc(db, collectionPath, productToEdit.id), {
           ...productData,
+          ...(!barcode.trim() && productToEdit.barcode && { barcode: deleteField() }),
           ...(diff !== 0 && { stock: increment(diff) }),
         });
         if (diff !== 0) {
@@ -671,6 +680,8 @@ const ProductForm = ({ onClose, appId, db, productToEdit }) => {
           </p>
         )}
       </div>
+
+      <BarcodeField value={barcode} onChange={setBarcode} products={products} excludeId={productToEdit?.id || null} />
 
       <div>
         <label className="block text-sm font-medium text-gray-700">🗃️ Categoría</label>
@@ -802,6 +813,7 @@ export const InventoryPage = ({ app, appId }) => {
           appId={appId}
           db={db}
           productToEdit={productToEdit}
+          products={products}
         />
       </Modal>
 
@@ -957,6 +969,7 @@ export const InventoryPage = ({ app, appId }) => {
                               )}
                             </p>
                             <p className="text-sm text-pink-600 font-bold">${product.price?.toLocaleString("es-CL")}</p>
+                            {product.barcode && <p className="text-xs text-gray-400 font-mono">🔖 {product.barcode}</p>}
                             {inventoryView === "evento" && (
                               <p className="text-xs text-gray-500">llevé {product.taken} · vendí {product.sold} · quedan {product.stock}</p>
                             )}
@@ -1012,6 +1025,7 @@ export const InventoryPage = ({ app, appId }) => {
                                   <span className="ml-2 text-[10px] font-medium bg-yellow-100 text-yellow-700 px-1.5 py-0.5 rounded-full align-middle">sin costo</span>
                                 )}
                               </p>
+                              {product.barcode && <p className="text-xs text-gray-400 font-mono">🔖 {product.barcode}</p>}
                               {inventoryView === "evento" && (
                                 <p className="text-xs text-gray-500">llevé {product.taken} · vendí {product.sold}</p>
                               )}

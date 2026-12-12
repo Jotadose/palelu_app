@@ -123,6 +123,7 @@ export const EventLoadModal = ({ isOpen, onClose, mode = "create" }) => {
         cost: p.cost || 0,
         category: p.category,
         imageUrl: p.imageUrl,
+        barcode: p.barcode,
         quantity,
       };
     });

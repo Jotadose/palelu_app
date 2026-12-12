@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   getFirestore,
   collection,
   query,
   onSnapshot,
   doc,
+  updateDoc,
   writeBatch,
   increment,
   Timestamp,
@@ -14,6 +15,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useCashSession } from "../contexts/CashSessionContext";
 import { useEvent } from "../contexts/EventContext";
 import { Modal, StatCard, Button } from "../components/UI";
+import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { useDeviceSettings } from "../hooks/useDeviceSettings";
 import { takeNextTicket } from "../lib/ticket";
 import { addMovement, eventInventoryPath, ordersPath, productsPath } from "../lib/stockOps";
@@ -302,8 +304,50 @@ const PaymentMethodSelector = ({ selected, onChange }) => {
   );
 };
 
+// Selector de producto para asignarle un código de barras escaneado
+const AssignBarcodeModal = ({ isOpen, code, products, onClose, onPick }) => {
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    if (isOpen) setTerm("");
+  }, [isOpen]);
+  if (!isOpen) return null;
+  const list = products
+    .filter((p) => p.active !== false && p.name?.toLowerCase().includes(term.toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title={`Asignar código ${code || ""}`} size="md">
+      <div className="space-y-3">
+        <input
+          type="text"
+          value={term}
+          onChange={(e) => setTerm(e.target.value)}
+          placeholder="Buscar producto..."
+          autoFocus
+          autoComplete="off"
+          className="w-full px-4 py-3 text-base border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-400 touch-target"
+        />
+        <ul className="divide-y max-h-[50vh] overflow-y-auto">
+          {list.length === 0 && <li className="py-4 text-center text-gray-500 text-sm">Sin resultados</li>}
+          {list.map((p) => (
+            <li key={p.id}>
+              <button
+                type="button"
+                onClick={() => onPick(p)}
+                className="w-full flex justify-between items-center gap-2 px-2 py-3 text-left active:bg-pink-50 touch-target"
+              >
+                <span className="font-medium text-gray-800">{p.name}</span>
+                {p.barcode && <span className="text-xs font-mono text-gray-400">🔖 {p.barcode}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Modal>
+  );
+};
+
 // Formulario de Venta
-const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, eventId }) => {
+const SalesForm = ({ userId, products, masterProducts = [], onSaleComplete, app, appId, sessionId, eventId }) => {
   const { showToast } = useToast();
   const { settings } = useDeviceSettings();
   const db = getFirestore(app);
@@ -314,6 +358,19 @@ const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, ev
   const [searchTerm, setSearchTerm] = useState("");
   const [isCartExpanded, setIsCartExpanded] = useState(false); // Para móvil
   const [showCashModal, setShowCashModal] = useState(false);
+  const [flashId, setFlashId] = useState(null);
+  const [unknownCode, setUnknownCode] = useState(null);
+  const [showAssign, setShowAssign] = useState(false);
+  const flashTimer = useRef(null);
+  const unknownTimer = useRef(null);
+
+  useEffect(
+    () => () => {
+      clearTimeout(flashTimer.current);
+      clearTimeout(unknownTimer.current);
+    },
+    []
+  );
 
   const addToCart = (product) => {
     setCart((prevCart) => {
@@ -328,6 +385,57 @@ const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, ev
         [product.id]: { ...product, quantity: currentQty + 1 },
       };
     });
+  };
+
+  const flashCard = (id) => {
+    setFlashId(id);
+    clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlashId(null), 450);
+  };
+
+  // Lector de código de barras (o código tecleado + Enter): suma 1 al carrito.
+  const handleScan = (rawCode) => {
+    const code = String(rawCode).trim();
+    if (!code) return;
+    setSearchTerm("");
+    const product = products.find((p) => p.barcode && p.barcode === code);
+    if (product) {
+      addToCart(product);
+      flashCard(product.id);
+      try {
+        navigator.vibrate?.(30);
+      } catch {
+        // vibración no disponible
+      }
+      setUnknownCode(null);
+      return;
+    }
+    const known = masterProducts.find((p) => p.barcode && p.barcode === code);
+    if (known) {
+      showToast(`${known.name} no está disponible (sin stock o fuera del evento)`, "error");
+      return;
+    }
+    setUnknownCode(code);
+    clearTimeout(unknownTimer.current);
+    unknownTimer.current = setTimeout(() => setUnknownCode(null), 10000);
+  };
+
+  useBarcodeScanner(handleScan, !showCashModal && !showAssign);
+
+  // Guarda el código escaneado en un producto de bodega (offline-safe: un solo update).
+  const assignBarcode = (product) => {
+    const code = unknownCode;
+    if (!code) return;
+    const other = masterProducts.find((p) => p.barcode === code && p.id !== product.id && p.active !== false);
+    updateDoc(doc(db, productsPath(appId), product.id), { barcode: code }).catch((error) => {
+      console.error("Error asignando código:", error);
+      showToast("No se pudo guardar el código", "error");
+    });
+    showToast(other ? `Código asignado a ${product.name} (ya estaba en ${other.name})` : `Código asignado a ${product.name}`);
+    setShowAssign(false);
+    setUnknownCode(null);
+    const available = products.find((p) => p.productId === product.id || p.id === product.id);
+    if (available) addToCart(available);
   };
 
   const updateQuantity = (productId, delta) => {
@@ -506,6 +614,17 @@ const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, ev
               placeholder="Buscar producto..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyDown={(e) => {
+                // Código pegado o tecleado + Enter
+                if (e.key === "Enter" && searchTerm.trim()) {
+                  e.preventDefault();
+                  const code = searchTerm.trim();
+                  if (products.some((p) => p.barcode === code) || masterProducts.some((p) => p.barcode === code)) {
+                    handleScan(code);
+                  }
+                }
+              }}
+              data-scan-input
               className="w-full pl-10 pr-4 py-2 text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-pink-400 touch-target"
               autoComplete="off"
               autoCorrect="off"
@@ -514,6 +633,29 @@ const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, ev
             <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
           </div>
         </div>
+
+        {unknownCode && (
+          <div className="bg-amber-50 border border-amber-300 rounded-lg p-2 flex items-center gap-2 text-sm" role="alert">
+            <span className="flex-1 min-w-0 text-amber-900">
+              Código <span className="font-mono font-bold">{unknownCode}</span> no asignado
+            </span>
+            <button
+              type="button"
+              onClick={() => { setIsCartExpanded(false); setShowAssign(true); }}
+              className="px-3 py-2 rounded-lg bg-amber-500 text-white font-medium touch-target"
+            >
+              Asignar a un producto
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnknownCode(null)}
+              className="px-3 py-2 rounded-lg bg-white text-gray-600 border border-gray-300 touch-target"
+              aria-label="Cerrar aviso"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {Object.keys(groupedProducts).sort().map((category) => (
           <div key={category}>
@@ -526,7 +668,7 @@ const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, ev
                   key={product.id}
                   onClick={() => addToCart(product)}
                   disabled={product.stock === 0}
-                  className="relative p-1.5 sm:p-2 text-center bg-white rounded-lg shadow-sm border border-gray-200 focus:outline-none focus:border-secondary active:scale-95 active:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-all flex flex-col justify-center items-center touch-manipulation"
+                  className={`relative p-1.5 sm:p-2 text-center bg-white rounded-lg shadow-sm border focus:outline-none focus:border-secondary active:scale-95 active:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-all flex flex-col justify-center items-center touch-manipulation ${flashId === product.id ? "ring-4 ring-green-400 border-green-400" : "border-gray-200"}`}
                 >
                   {product.imageUrl ? (
                     <img
@@ -684,6 +826,14 @@ const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, ev
         </div>
       </div>
 
+      <AssignBarcodeModal
+        isOpen={showAssign}
+        code={unknownCode}
+        products={masterProducts}
+        onClose={() => setShowAssign(false)}
+        onPick={assignBarcode}
+      />
+
       {/* Modal de pago en efectivo */}
       <CashPaymentModal
         isOpen={showCashModal}
@@ -745,7 +895,9 @@ export const SalesPage = ({ app, appId }) => {
   const availableProducts = useMemo(() => {
     // Si hay evento activo y tiene inventario, usar inventario del evento
     if (isEventActive && eventInventory.length > 0) {
-      return eventInventory.filter((p) => p.stock > 0);
+      return eventInventory
+        .filter((p) => p.stock > 0)
+        .map((p) => (p.barcode ? p : { ...p, barcode: masterProducts.find((m) => m.id === p.productId)?.barcode }));
     }
     // De lo contrario, usar bodega
     return masterProducts
@@ -836,6 +988,7 @@ export const SalesPage = ({ app, appId }) => {
           <SalesForm
             userId={user?.uid}
             products={availableProducts}
+            masterProducts={masterProducts}
             onSaleComplete={handleSaleComplete}
             app={app}
             appId={appId}

@@ -155,6 +155,7 @@ export const EventProvider = ({ children, app, appId, userId }) => {
                 cost,
                 category: line.category || "Otros",
                 imageUrl: line.imageUrl || "",
+                barcode: line.barcode || undefined,
                 taken: increment(q),
                 sold: increment(0),
                 waste: increment(0),
@@ -233,7 +234,7 @@ export const EventProvider = ({ children, app, appId, userId }) => {
 
   // Crea un producto nuevo en bodega y lo carga de inmediato al evento abierto.
   // Bodega queda en 0 (alta + salida se anulan) y el evento recibe `quantity`.
-  const createProductForEvent = async ({ name, price, cost = 0, category, imageUrl = "", quantity }) => {
+  const createProductForEvent = async ({ name, price, cost = 0, category, imageUrl = "", barcode, quantity }) => {
     if (!currentEvent) throw new Error("No hay evento abierto");
     const q = Math.floor(quantity);
     const productRef = doc(collection(db, productsPath));
@@ -243,21 +244,25 @@ export const EventProvider = ({ children, app, appId, userId }) => {
       (b) =>
         b.set(
           productRef,
-          clean({ name, price, cost, category, imageUrl, active: true, stock: 0, createdAt: Timestamp.now() })
+          clean({ name, price, cost, category, imageUrl, barcode, active: true, stock: 0, createdAt: Timestamp.now() })
         ),
       (b) =>
-        b.set(invRef, {
-          productId: productRef.id,
-          name,
-          price,
-          cost,
-          category,
-          imageUrl,
-          taken: q,
-          sold: 0,
-          waste: 0,
-          stock: q,
-        }),
+        b.set(
+          invRef,
+          clean({
+            productId: productRef.id,
+            name,
+            price,
+            cost,
+            category,
+            imageUrl,
+            barcode,
+            taken: q,
+            sold: 0,
+            waste: 0,
+            stock: q,
+          })
+        ),
       (b) =>
         addMovement(b, db, appId, userId, {
           ...base,
