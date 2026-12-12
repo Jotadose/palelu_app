@@ -14,6 +14,7 @@ import {
 import {
   addMovement,
   clean,
+  dataPath,
   commitOps,
   eventInventoryPath,
   eventsPath as eventsPathOf,
@@ -26,6 +27,7 @@ import {
   expectedRemaining,
   normalizeInventoryItem,
 } from "../lib/inventoryMath";
+import { financeReport, fromSalesOf } from "../lib/finance";
 
 const EventContext = createContext();
 
@@ -118,6 +120,19 @@ export const EventProvider = ({ children, app, appId, userId }) => {
     const q = query(collection(db, ordersPathOf(appId)), where("eventId", "==", eventId));
     const snapshot = await getDocs(q);
     return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+  };
+
+  // Gastos de caja registrados durante el evento. cash_movements no guarda eventId,
+  // así que se enlazan por fecha: movimientos "expense" creados desde que se abrió el evento.
+  const fetchEventExpenses = async (event) => {
+    const start = toMillis(event?.createdAt);
+    const snapshot = await getDocs(
+      query(collection(db, `${dataPath(appId)}/cash_movements`), where("type", "==", "expense"))
+    );
+    return snapshot.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((m) => toMillis(m.createdAt) >= start)
+      .sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
   };
 
   // --- Operaciones de stock (todas con increment() y en batch) ---
@@ -279,7 +294,8 @@ export const EventProvider = ({ children, app, appId, userId }) => {
 
   // Cierra el evento: devuelve lo contado a bodega, registra merma/sobrante y guarda el summary.
   // countedByProductId: { [productId]: unidades contadas } (por defecto, lo esperado).
-  const closeEvent = async (eventId, countedByProductId = {}, orders) => {
+  // finance (opcional): { input, pending } -> se guarda en event.finance dentro del mismo batch.
+  const closeEvent = async (eventId, countedByProductId = {}, orders, finance) => {
     const items = await fetchEventInventory(eventId);
     const ordersList = orders ?? (await fetchEventOrders(eventId));
     const closingLines = {};
@@ -354,6 +370,17 @@ export const EventProvider = ({ children, app, appId, userId }) => {
     });
 
     const summary = buildEventSummary({ inventory: items, orders: ordersList, closingLines });
+    let financeDoc = null;
+    if (finance?.input) {
+      financeDoc = {
+        input: finance.input,
+        fromSales: fromSalesOf(summary.sales.byPayment),
+        calc: financeReport(finance.input),
+        pending: !!finance.pending,
+        updatedAt: Timestamp.now(),
+        updatedBy: userId || null,
+      };
+    }
     // El evento se actualiza al final: si algo falla antes, sigue abierto.
     ops.push((b) =>
       b.update(doc(db, eventsPath, eventId), {
@@ -361,6 +388,7 @@ export const EventProvider = ({ children, app, appId, userId }) => {
         closedAt: Timestamp.now(),
         closedBy: userId,
         summary,
+        ...(financeDoc ? { finance: financeDoc } : {}),
       })
     );
     await commitOps(db, ops);
@@ -376,6 +404,7 @@ export const EventProvider = ({ children, app, appId, userId }) => {
     getMasterProducts,
     fetchEventInventory,
     fetchEventOrders,
+    fetchEventExpenses,
     createEvent,
     addToEvent,
     returnToWarehouse,

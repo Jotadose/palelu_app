@@ -164,7 +164,7 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
           <div>
             {page === "sales" && <SalesPage app={app} appId={appId} />}
             {page === "inventory" && <InventoryPage app={app} appId={appId} />}
-            {page === "events" && <EventsPage onNavigate={setPage} />}
+            {page === "events" && <EventsPage onNavigate={setPage} app={app} appId={appId} />}
             {page === "purchases" && <PurchasesPage app={app} appId={appId} />}
             {page === "reports" && <ReportsPage app={app} appId={appId} />}
             {page === "cash" && <CashRegisterPage app={app} appId={appId} />}

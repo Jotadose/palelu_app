@@ -3,6 +3,7 @@ import { useEvent } from "../contexts/EventContext";
 import { EventLoadModal } from "../components/EventLoadModal";
 import { EventCloseModal } from "../components/EventCloseModal";
 import { EventReport } from "../components/EventReport";
+import { useFinanceSettings } from "../hooks/useFinanceSettings";
 import { Modal, Button, StatCard } from "../components/UI";
 import {
   PlusCircleIcon,
@@ -15,7 +16,8 @@ import {
   ChartIcon,
 } from "../components/Icons";
 
-export const EventsPage = ({ onNavigate }) => {
+export const EventsPage = ({ onNavigate, app, appId }) => {
+  const { settings: financeSettings, save: saveFinanceSettings } = useFinanceSettings(app, appId);
   const {
     currentEvent,
     events,
@@ -31,8 +33,16 @@ export const EventsPage = ({ onNavigate }) => {
   const openEvents = events.filter((e) => e.status === "open");
   const closedEvents = events.filter((e) => e.status === "closed");
 
-  const handleCloseEvent = async (eventId, counted) => {
-    await closeEvent(eventId, counted);
+  const handleCloseEvent = async (eventId, counted, { orders, finance } = {}) => {
+    await closeEvent(eventId, counted, orders, finance);
+    // Últimos valores usados como defaults: escritura aparte, no bloquea ni falla el cierre
+    if (finance && !finance.pending) {
+      saveFinanceSettings({
+        defaultGastosFijos: finance.input.gastosFijos,
+        defaultBencina: finance.input.bencina,
+        defaultGastoProrrateado: finance.input.gastoProrrateado,
+      }).catch((e) => console.error("No se pudieron guardar los valores por defecto:", e));
+    }
     setReportEventId(eventId); // al cerrar, se muestra el informe
   };
 
@@ -72,6 +82,8 @@ export const EventsPage = ({ onNavigate }) => {
         event={selectedEvent}
         eventInventory={eventInventory}
         onCloseEvent={handleCloseEvent}
+        financeSettings={financeSettings}
+        onSaveFinanceSettings={saveFinanceSettings}
       />
 
       {/* Header */}

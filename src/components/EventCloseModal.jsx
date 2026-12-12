@@ -2,11 +2,20 @@ import React, { useState, useEffect, useMemo } from "react";
 import { Modal } from "./UI";
 import { useToast } from "../contexts/ToastContext";
 import { PackageIcon } from "./Icons";
-import { closingLine, expectedRemaining, formatCLP } from "../lib/inventoryMath";
+import { useEvent } from "../contexts/EventContext";
+import { FinanceFields, FinanceResult } from "./FinanceForm";
+import { FinanceSettingsPanel } from "./FinanceSettingsPanel";
+import { buildEventSummary, closingLine, expectedRemaining, formatCLP } from "../lib/inventoryMath";
+import { buildFinanceInput, financeReport, fromSalesOf, newExtra } from "../lib/finance";
 
 // Cierre por conteo: una fila por producto con lo que volvió pre-rellenado.
-export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onCloseEvent }) => {
+export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onCloseEvent, financeSettings, onSaveFinanceSettings }) => {
   const { showToast } = useToast();
+  const { fetchEventOrders, fetchEventExpenses } = useEvent();
+  const [step, setStep] = useState(1);
+  const [orders, setOrders] = useState(null);
+  const [fin, setFin] = useState(null); // expenses + incomes editables
+  const [skipFinance, setSkipFinance] = useState(false);
   const [counted, setCounted] = useState({});
   const [isLoading, setIsLoading] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -20,6 +29,41 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
     });
     setCounted(initial);
     setShowConfirm(false);
+    setStep(1);
+    setSkipFinance(false);
+    setOrders(null);
+    setFin(null);
+    // Ventas y gastos de caja del evento para pre-rellenar el paso de gastos
+    let cancelled = false;
+    Promise.all([fetchEventOrders(event.id), fetchEventExpenses(event).catch(() => [])])
+      .then(([ords, exps]) => {
+        if (cancelled) return;
+        const fromSales = fromSalesOf(buildEventSummary({ orders: ords }).sales.byPayment);
+        const st = financeSettings || {};
+        setOrders(ords);
+        setFin({
+          ...buildFinanceInput(
+            fromSales,
+            {
+              gastosFijos: st.defaultGastosFijos,
+              bencina: st.defaultBencina,
+              gastoProrrateado: st.defaultGastoProrrateado,
+              otrosGastos: exps
+                .filter((m) => Number(m.amount) > 0)
+                .map((m) => newExtra(m.description || m.category || "Gasto de caja", Math.round(Number(m.amount)))),
+            },
+            st
+          ),
+          fromSales,
+        });
+      })
+      .catch((e) => {
+        console.error("Error preparando gastos del partido:", e);
+        if (!cancelled) setOrders([]);
+      });
+    return () => {
+      cancelled = true;
+    };
     // Solo al abrir: no pisar lo que el usuario escribe cuando entra una venta
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -48,6 +92,14 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
     [rows]
   );
 
+  // Con config actualizada (socios/%), el input sigue las últimas opciones
+  const finInput = useMemo(() => {
+    if (!fin) return null;
+    const st = financeSettings || {};
+    return { ...fin, pctIVA: st.pctIVA ?? fin.pctIVA, pctInversion: st.pctInversion ?? fin.pctInversion, socio1: st.socio1 ?? fin.socio1, socio2: st.socio2 ?? fin.socio2 };
+  }, [fin, financeSettings]);
+  const finCalc = useMemo(() => (finInput ? financeReport(finInput) : null), [finInput]);
+
   const handleConfirm = async () => {
     if (isLoading) return;
     setIsLoading(true);
@@ -56,7 +108,15 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
       rows.forEach(({ item, line }) => {
         result[item.productId] = line.returned;
       });
-      await onCloseEvent(event.id, result);
+      let finance;
+      if (finInput) {
+        const base = { ...finInput };
+        delete base.fromSales;
+        finance = skipFinance
+          ? { input: { ...base, gastosFijos: 0, bencina: 0, gastoProrrateado: 0, otrosGastos: [] }, pending: true }
+          : { input: base, pending: false };
+      }
+      await onCloseEvent(event.id, result, { orders, finance });
       showToast("Evento cerrado, stock devuelto a bodega");
       onClose();
     } catch (error) {
@@ -78,6 +138,7 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
           <p className="text-sm opacity-90">📅 {event?.date}</p>
         </div>
 
+        {step === 1 && (<>
         <p className="text-sm text-gray-600">
           Cuenta lo que vuelve a bodega. Ya viene lleno con lo que debería quedar; cámbialo solo si el conteo es distinto.
         </p>
@@ -124,13 +185,71 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
             Cancelar
           </button>
           <button
-            onClick={() => setShowConfirm(true)}
+            onClick={() => setStep(2)}
             disabled={isLoading || rows.length === 0}
             className="flex-1 px-4 py-3 text-base font-bold text-white bg-pink-600 rounded-xl shadow-sm active:bg-pink-700 disabled:bg-gray-300 touch-target"
           >
-            Cerrar y devolver a bodega
+            Siguiente: gastos del partido
           </button>
         </div>
+        </>)}
+
+        {step === 2 && (
+          <div className="space-y-4">
+            <h4 className="text-lg font-bold text-gray-800">Gastos del partido</h4>
+            {!finInput ? (
+              <p className="text-center text-gray-500 py-6">
+                {orders ? "No se pudieron cargar las ventas; puedes cerrar sin informe financiero." : "Cargando ventas y gastos..."}
+              </p>
+            ) : (
+              <>
+                <p className="text-sm text-gray-600">
+                  Ya viene lleno con las ventas, tus últimos gastos y los gastos de caja del evento. Todo se puede corregir.
+                </p>
+                <FinanceFields
+                  input={finInput}
+                  fromSales={fin.fromSales}
+                  ivaMaquinas={finCalc.ivaMaquinas}
+                  onChange={(patch) => setFin((f) => ({ ...f, ...patch }))}
+                />
+                <FinanceResult input={finInput} calc={finCalc} />
+                {financeSettings && onSaveFinanceSettings && (
+                  <FinanceSettingsPanel settings={financeSettings} onSave={onSaveFinanceSettings} />
+                )}
+              </>
+            )}
+            <div className="flex flex-col gap-2 pt-2">
+              <button
+                onClick={() => {
+                  setSkipFinance(false);
+                  setShowConfirm(true);
+                }}
+                disabled={isLoading}
+                className="w-full px-4 py-3 text-base font-bold text-white bg-pink-600 rounded-xl shadow-sm active:bg-pink-700 disabled:bg-gray-300 touch-target"
+              >
+                Cerrar evento
+              </button>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setStep(1)}
+                  className="flex-1 px-4 py-3 text-base font-medium text-gray-700 bg-gray-100 border border-gray-300 rounded-xl active:bg-gray-200 touch-target"
+                >
+                  Volver al conteo
+                </button>
+                <button
+                  onClick={() => {
+                    setSkipFinance(true);
+                    setShowConfirm(true);
+                  }}
+                  disabled={isLoading}
+                  className="flex-1 px-4 py-3 text-base font-medium text-pink-700 bg-pink-50 border border-pink-200 rounded-xl active:bg-pink-100 touch-target"
+                >
+                  Completar después
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {showConfirm && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] p-4">
