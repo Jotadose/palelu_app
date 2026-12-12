@@ -9,6 +9,7 @@ import {
 import { useEvent } from "../contexts/EventContext";
 import { StatCard } from "../components/UI";
 import { EventReport } from "../components/EventReport";
+import { ManualFinanceReport } from "../components/ManualFinanceReport";
 import {
   DollarSignIcon,
   ShoppingCartIcon,
@@ -25,6 +26,7 @@ export const ReportsPage = ({ app, appId }) => {
   const db = getFirestore(app);
 
   const [selectedEventId, setSelectedEventId] = useState("");
+  const [showManual, setShowManual] = useState(false);
   const [orders, setOrders] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -132,6 +134,10 @@ export const ReportsPage = ({ app, appId }) => {
 
   const selectedEvent = events.find((e) => e.id === selectedEventId);
 
+  if (showManual) {
+    return <ManualFinanceReport app={app} appId={appId} onBack={() => setShowManual(false)} />;
+  }
+
   return (
     <div className="space-y-4 sm:space-y-6 pb-safe">
       {/* Header */}
@@ -142,6 +148,12 @@ export const ReportsPage = ({ app, appId }) => {
             Análisis de ventas por evento
           </p>
         </div>
+        <button
+          onClick={() => setShowManual(true)}
+          className="w-full sm:w-auto px-4 py-3 text-base font-medium text-pink-700 bg-pink-100 rounded-xl active:bg-pink-200 touch-target"
+        >
+          Informe manual
+        </button>
       </div>
 
       {/* Selector de evento */}
