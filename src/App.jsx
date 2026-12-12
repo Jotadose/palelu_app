@@ -23,6 +23,7 @@ import { PurchasesPage } from "./pages/PurchasesPage";
 import { ReportsPage } from "./pages/ReportsPage";
 
 import { ConnectionBadge } from "./components/ConnectionBadge";
+import { DeviceSettingsModal } from "./components/DeviceSettingsModal";
 
 import {
   ShoppingCartIcon,
@@ -32,6 +33,7 @@ import {
   CalendarIcon,
   ChartIcon,
   ReceiptIcon,
+  SettingsIcon,
 } from "./components/Icons";
 
 let app, appId;
@@ -95,6 +97,7 @@ const AppWithProviders = ({ user, onLogout }) => {
 // Componente interno que SÍ puede usar useEvent (está dentro del provider)
 const AppContent = ({ user, onLogout, page, setPage }) => {
   const { currentEvent } = useEvent();
+  const [showSettings, setShowSettings] = useState(false);
 
   return (
     <CashSessionProvider app={app} appId={appId} userId={user?.uid}>
@@ -118,12 +121,22 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
                   <span className="font-medium">{currentEvent.name}</span>
                 </div>
               )}
+              <button
+                onClick={() => setShowSettings(true)}
+                className="p-2 rounded-full bg-white/20 hover:bg-white/30 touch-target flex items-center justify-center"
+                aria-label="Configuración de este dispositivo"
+                title="Configuración de este dispositivo"
+              >
+                <SettingsIcon className="w-5 h-5 text-white" />
+              </button>
               <button onClick={onLogout} className="p-2 rounded-full bg-white/20 hover:bg-white/30">
                 <LogOutIcon className="w-5 h-5 text-white" />
               </button>
             </div>
           </div>
         </header>
+
+        <DeviceSettingsModal isOpen={showSettings} onClose={() => setShowSettings(false)} />
 
         <main className="max-w-7xl mx-auto px-3 py-4 pb-24">
           <div className="hidden sm:block bg-white rounded-lg shadow p-4 mb-6">

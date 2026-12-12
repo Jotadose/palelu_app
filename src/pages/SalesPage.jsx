@@ -14,6 +14,8 @@ import { useAuth } from "../contexts/AuthContext";
 import { useCashSession } from "../contexts/CashSessionContext";
 import { useEvent } from "../contexts/EventContext";
 import { Modal, StatCard, Button } from "../components/UI";
+import { useDeviceSettings } from "../hooks/useDeviceSettings";
+import { takeNextTicket } from "../lib/ticket";
 import { addMovement, eventInventoryPath, ordersPath, productsPath } from "../lib/stockOps";
 import {
   PlusCircleIcon,
@@ -59,7 +61,7 @@ const SaleConfirmation = ({ order, onClose, onNewSale }) => {
       <div>
         <h2 className="text-2xl font-bold text-gray-800">¡Venta Exitosa!</h2>
         <p className="text-gray-500 mt-1">
-          Pedido #{order.orderNumber || order.id?.slice(-6).toUpperCase()}
+          Pedido {order.ticket || `#${order.orderNumber || order.id?.slice(-6).toUpperCase()}`}
         </p>
       </div>
 
@@ -303,6 +305,7 @@ const PaymentMethodSelector = ({ selected, onChange }) => {
 // Formulario de Venta
 const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, eventId }) => {
   const { showToast } = useToast();
+  const { settings } = useDeviceSettings();
   const db = getFirestore(app);
   const [cart, setCart] = useState({});
   const [isLoading, setIsLoading] = useState(false);
@@ -407,8 +410,12 @@ const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, ev
         subtotal: item.price * item.quantity,
       }));
 
+      // Número de comanda (A-017): correlativo local, funciona sin conexión
+      const { ticket } = takeNextTicket(settings.cajaLetter, eventId);
+
       const orderData = {
         orderNumber,
+        ticket,
         items: orderItems,
         total,
         paymentMethod,
