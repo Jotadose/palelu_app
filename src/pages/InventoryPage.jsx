@@ -4,8 +4,6 @@ import {
   collection,
   query,
   onSnapshot,
-  addDoc,
-  updateDoc,
   doc,
   writeBatch,
   increment,
@@ -441,17 +439,23 @@ const MermaModal = ({ isOpen, onClose, product, eventId, appId, db, onSuccess })
 // Formulario para producto del maestro (reutilizado)
 const ProductForm = ({ onClose, appId, db, productToEdit }) => {
   const { showToast } = useToast();
+  const { user } = useAuth();
   const isEditing = !!productToEdit?.id;
 
   const [name, setName] = useState(productToEdit?.name || "");
   const [price, setPrice] = useState(productToEdit?.price?.toString() || "");
   const [stock, setStock] = useState(productToEdit?.stock?.toString() || "");
+  const [cost, setCost] = useState(productToEdit?.cost ? productToEdit.cost.toString() : "");
   const [category, setCategory] = useState(productToEdit?.category || "Otros");
   const [imageUrl, setImageUrl] = useState(productToEdit?.imageUrl || "");
   const [imagePreview, setImagePreview] = useState(productToEdit?.imageUrl || "");
   const [isLoading, setIsLoading] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
   const [categories, setCategories] = useState(defaultCategories);
+
+  const priceNum = parseFloat(price) || 0;
+  const costNum = parseFloat(cost) || 0;
+  const marginPct = priceNum > 0 && costNum > 0 ? Math.round(((priceNum - costNum) / priceNum) * 100) : null;
   const cameraInputRef = useRef(null);
   const fileInputRef = useRef(null);
 
@@ -492,23 +496,50 @@ const ProductForm = ({ onClose, appId, db, productToEdit }) => {
     }
     setIsLoading(true);
     try {
+      const newStock = parseInt(stock, 10);
       const productData = {
         name,
         price: parseFloat(price),
-        stock: parseInt(stock, 10),
         category,
         imageUrl: imageUrl.trim(),
         active: true,
+        ...(cost !== "" && { cost: parseFloat(cost) || 0 }),
       };
-      const collectionPath = `artifacts/${appId}/public/data/products`;
+      const collectionPath = productsPath(appId);
+      const batch = writeBatch(db);
       if (isEditing) {
-        await updateDoc(doc(db, collectionPath, productToEdit.id), productData);
+        // Cambios de stock a mano = ajuste (increment, queda en el kardex)
+        const diff = newStock - (productToEdit.stock || 0);
+        batch.update(doc(db, collectionPath, productToEdit.id), {
+          ...productData,
+          ...(diff !== 0 && { stock: increment(diff) }),
+        });
+        if (diff !== 0) {
+          addMovement(batch, db, appId, user?.uid, {
+            productId: productToEdit.id,
+            productName: name,
+            type: "ajuste",
+            quantity: diff,
+            location: "bodega",
+            reason: "edición manual de stock",
+          });
+        }
+        await batch.commit();
         showToast("Producto actualizado con éxito");
       } else {
-        await addDoc(collection(db, collectionPath), {
-          ...productData,
-          createdAt: new Date(),
-        });
+        const ref = doc(collection(db, collectionPath));
+        batch.set(ref, { ...productData, stock: newStock, createdAt: new Date() });
+        if (newStock > 0) {
+          addMovement(batch, db, appId, user?.uid, {
+            productId: ref.id,
+            productName: name,
+            type: "ajuste",
+            quantity: newStock,
+            location: "bodega",
+            reason: "stock inicial",
+          });
+        }
+        await batch.commit();
         showToast("Producto agregado con éxito");
       }
       onClose();
@@ -561,6 +592,25 @@ const ProductForm = ({ onClose, appId, db, productToEdit }) => {
             required
           />
         </div>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700">🧾 Costo unitario (opcional)</label>
+        <input
+          type="number"
+          value={cost}
+          onChange={(e) => setCost(e.target.value)}
+          min="0"
+          step="1"
+          inputMode="numeric"
+          placeholder="Lo que pagas por unidad (IVA incl.)"
+          className="mt-1 block w-full px-4 py-3 text-base border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500"
+        />
+        {marginPct !== null && (
+          <p className={`mt-1 text-sm font-medium ${marginPct < 20 ? "text-red-600" : "text-green-600"}`}>
+            Margen: {marginPct}% (${(priceNum - costNum).toLocaleString("es-CL")} por unidad)
+          </p>
+        )}
       </div>
 
       <div>
@@ -856,7 +906,12 @@ export const InventoryPage = ({ app, appId }) => {
                       <div className="flex-1 min-w-0">
                         <div className="flex justify-between items-start">
                           <div>
-                            <p className="font-semibold text-gray-800">{product.name}</p>
+                            <p className="font-semibold text-gray-800">
+                              {product.name}
+                              {inventoryView === "maestro" && !product.cost && (
+                                <span className="ml-2 text-[10px] font-medium bg-yellow-100 text-yellow-700 px-1.5 py-0.5 rounded-full align-middle">sin costo</span>
+                              )}
+                            </p>
                             <p className="text-sm text-pink-600 font-bold">${product.price?.toLocaleString("es-CL")}</p>
                           </div>
                           <div className="text-right">
@@ -901,7 +956,12 @@ export const InventoryPage = ({ app, appId }) => {
                               </div>
                             )}
                             <div>
-                              <p className="font-medium text-gray-800">{product.name}</p>
+                              <p className="font-medium text-gray-800">
+                                {product.name}
+                                {inventoryView === "maestro" && !product.cost && (
+                                  <span className="ml-2 text-[10px] font-medium bg-yellow-100 text-yellow-700 px-1.5 py-0.5 rounded-full align-middle">sin costo</span>
+                                )}
+                              </p>
                             </div>
                           </div>
                         </td>
