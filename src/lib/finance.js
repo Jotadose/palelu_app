@@ -6,9 +6,10 @@ export const FINANCE_DEFAULTS = {
   socio2: "Socio 2",
   pctInversion: 47,
   pctIVA: 15.9, // factor simplificado ≈ 19/119
-  defaultGastosFijos: 0,
-  defaultBencina: 0,
-  defaultGastoProrrateado: 0,
+  // Valores iniciales de la calculadora del dueño; luego se usan los últimos guardados.
+  defaultGastosFijos: 60000,
+  defaultBencina: 10000,
+  defaultGastoProrrateado: 13286,
 };
 
 const num = (v) => {
