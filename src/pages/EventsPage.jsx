@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useEvent } from "../contexts/EventContext";
-import { EventCreateModal } from "../components/EventCreateModal";
+import { EventLoadModal } from "../components/EventLoadModal";
 import { EventCloseModal } from "../components/EventCloseModal";
 import { Modal, Button, StatCard } from "../components/UI";
 import {
@@ -18,8 +18,6 @@ export const EventsPage = () => {
     currentEvent,
     events,
     eventInventory,
-    getMasterProducts,
-    createEvent,
     closeEvent,
   } = useEvent();
 
@@ -30,25 +28,7 @@ export const EventsPage = () => {
   const openEvents = events.filter((e) => e.status === "open");
   const closedEvents = events.filter((e) => e.status === "closed");
 
-  const handleCreateEvent = async (name, date, importFromMaster, selectedProducts) => {
-    const lines = (importFromMaster ? selectedProducts : []).map((p) => ({
-      productId: p.id,
-      name: p.name,
-      price: p.price,
-      cost: p.cost || 0,
-      category: p.category,
-      imageUrl: p.imageUrl,
-      quantity: Math.min(p.initialStock, p.stock),
-    }));
-    await createEvent(name, date, lines);
-  };
-
-  // decisions: { [productId]: "reintegrate" | "discard" }. "discard" = contar 0 (todo a merma).
-  const handleCloseEvent = async (eventId, decisions = {}) => {
-    const counted = {};
-    Object.entries(decisions).forEach(([productId, decision]) => {
-      if (decision === "discard") counted[productId] = 0;
-    });
+  const handleCloseEvent = async (eventId, counted) => {
     await closeEvent(eventId, counted);
   };
 
@@ -76,12 +56,7 @@ export const EventsPage = () => {
   return (
     <div className="space-y-4 sm:space-y-6 pb-safe">
       {/* Modales */}
-      <EventCreateModal
-        isOpen={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
-        onCreate={handleCreateEvent}
-        getMasterProducts={getMasterProducts}
-      />
+      <EventLoadModal isOpen={showCreateModal} onClose={() => setShowCreateModal(false)} mode="create" />
 
       <EventCloseModal
         isOpen={showCloseModal}

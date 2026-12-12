@@ -14,7 +14,7 @@ import { useEvent } from "../contexts/EventContext";
 import { compressImage, convertToBase64 } from "../lib/images";
 import { addMovement, eventInventoryPath, productsPath } from "../lib/stockOps";
 import { Modal } from "../components/UI";
-import { ImportProductsToEventModal } from "../components/ImportProductsToEventModal";
+import { EventLoadModal } from "../components/EventLoadModal";
 import {
   SearchIcon,
   PlusCircleIcon,
@@ -755,11 +755,7 @@ export const InventoryPage = ({ app, appId }) => {
         onSuccess={() => setProductForMerma(null)}
       />
 
-      <ImportProductsToEventModal
-        isOpen={showImportModal}
-        onClose={() => setShowImportModal(false)}
-        appId={appId}
-      />
+      <EventLoadModal isOpen={showImportModal} onClose={() => setShowImportModal(false)} mode="add" />
 
       <CreateEventProductModal
         isOpen={showCreateEventProductModal}
@@ -838,8 +834,8 @@ export const InventoryPage = ({ app, appId }) => {
               >
                 <CopyIcon className="w-5 h-5 text-blue-500" />
                 <div>
-                  <p className="font-medium text-sm">📥 Importar del Maestro</p>
-                  <p className="text-xs text-gray-500">Copiar productos existentes</p>
+                  <p className="font-medium text-sm">📥 Cargar desde bodega</p>
+                  <p className="text-xs text-gray-500">Llevar más productos al evento</p>
                 </div>
               </button>
               <button
