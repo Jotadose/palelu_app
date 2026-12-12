@@ -214,3 +214,65 @@ textarea {
     background: white !important;
   }
 }
+
+/* Comanda térmica: en pantalla no se ve; al imprimir una comanda (body.printing-ticket,
+   que pone printTicket()) se oculta toda la app y solo sale el ticket. El informe de
+   evento sigue usando .no-print, sin esta clase en el body. */
+.ticket-print-root {
+  display: none;
+}
+
+@media print {
+  body.printing-ticket {
+    background: white !important;
+    margin: 0 !important;
+    min-height: 0 !important;
+  }
+  body.printing-ticket > #root {
+    display: none !important;
+  }
+  body.printing-ticket .ticket-print-root {
+    display: block !important;
+    color: #000;
+    background: #fff;
+    font-family: "Courier New", ui-monospace, Menlo, Consolas, monospace;
+    box-sizing: border-box;
+    padding: 2mm 4mm;
+  }
+  .ticket-copy {
+    width: 100%;
+  }
+  .ticket-pre {
+    margin: 0;
+    font-family: inherit;
+    font-size: 2.5mm; /* 0,6 em de ancho por letra = 1,5 mm: 48 columnas en 72 mm */
+    line-height: 1.25;
+    white-space: pre;
+    overflow: hidden;
+  }
+  .ticket-bold {
+    font-weight: 700;
+  }
+  .ticket-title {
+    text-align: center;
+    font-weight: 800;
+    font-size: 7mm;
+    letter-spacing: 1mm;
+  }
+  .ticket-center {
+    text-align: center;
+    font-size: 3mm;
+  }
+  .ticket-number {
+    text-align: center;
+    font-family: Arial, Helvetica, sans-serif;
+    font-weight: 900;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+  .ticket-break {
+    break-after: page;
+    page-break-after: always;
+    height: 0;
+  }
+}

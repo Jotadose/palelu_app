@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Modal } from "./UI";
 import { useDeviceSettings } from "../hooks/useDeviceSettings";
+import { printTicket, sampleOrder } from "../lib/printTicket";
 
 const Toggle = ({ label, hint, checked, onChange }) => (
   <button
@@ -117,6 +118,13 @@ export const DeviceSettingsModal = ({ isOpen, onClose }) => {
                 ]}
               />
             </div>
+            <button
+              type="button"
+              onClick={() => printTicket({ ...sampleOrder(), ticket: `${settings.cajaLetter}-000` }, settings)}
+              className="w-full py-3 text-sm font-medium text-pink-700 bg-pink-100 rounded-xl active:bg-pink-200 touch-target"
+            >
+              🖨️ Imprimir comanda de prueba
+            </button>
           </>
         )}
         <Toggle

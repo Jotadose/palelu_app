@@ -19,6 +19,7 @@ import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { useDeviceSettings } from "../hooks/useDeviceSettings";
 import { takeNextTicket } from "../lib/ticket";
 import { quickCashAmounts, rankProducts } from "../lib/cashMath";
+import { printTicket } from "../lib/printTicket";
 import { addMovement, eventInventoryPath, ordersPath, productsPath } from "../lib/stockOps";
 import {
   PlusCircleIcon,
@@ -34,10 +35,12 @@ import {
   PlusIcon,
   SearchIcon,
   CoinsIcon,
+  PrinterIcon,
 } from "../components/Icons";
 
 // Componente de Ticket/Confirmación de Venta
 const SaleConfirmation = ({ order, onClose, onNewSale }) => {
+  const { settings } = useDeviceSettings();
   const formatDate = (timestamp) => {
     if (!timestamp) return "";
     const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
@@ -115,6 +118,17 @@ const SaleConfirmation = ({ order, onClose, onNewSale }) => {
           </div>
         )}
       </div>
+
+      {settings.printEnabled && (
+        <Button
+          variant="outline"
+          onClick={() => printTicket(order, settings)}
+          icon={PrinterIcon}
+          className="w-full py-3 touch-target"
+        >
+          Imprimir comanda
+        </Button>
+      )}
 
       <div className="flex gap-3 pt-2">
         <Button variant="outline" onClick={onClose} className="flex-1 py-3 touch-target">
@@ -318,7 +332,7 @@ const AssignBarcodeModal = ({ isOpen, code, products, onClose, onPick }) => {
 };
 
 // Formulario de Venta
-const SalesForm = ({ userId, products, masterProducts = [], rankOrders = [], onSaleComplete, app, appId, sessionId, eventId }) => {
+const SalesForm = ({ userId, products, masterProducts = [], rankOrders = [], onSaleComplete, app, appId, sessionId, eventId, eventName }) => {
   const { showToast } = useToast();
   const { settings } = useDeviceSettings();
   const db = getFirestore(app);
@@ -532,6 +546,7 @@ const SalesForm = ({ userId, products, masterProducts = [], rankOrders = [], onS
         sellerId: userId,
         sessionId: sessionId || null,
         eventId: eventId || null,
+        eventName: eventName || null,
         status: "completed",
         createdAt: Timestamp.now(),
         ...(paymentMethod === "efectivo" && cashData && {
@@ -578,6 +593,7 @@ const SalesForm = ({ userId, products, masterProducts = [], rankOrders = [], onS
 
       const order = { id: orderRef.id, ...orderData };
       if (quickMode) {
+        printTicket(order, settings);
         // Caja lista para la siguiente venta: aviso compacto, sin pantalla intermedia
         clearCart();
         setLastSale(order);
@@ -838,6 +854,18 @@ const SalesForm = ({ userId, products, masterProducts = [], rankOrders = [], onS
               <> · vuelto ${lastSale.changeGiven.toLocaleString("es-CL")}</>
             )}
           </span>
+          <button
+            type="button"
+            onClick={() => {
+              printTicket(lastSale, settings);
+              clearTimeout(lastSaleTimer.current);
+              lastSaleTimer.current = setTimeout(() => setLastSale(null), 4000);
+            }}
+            className="flex items-center gap-1 px-3 py-2 rounded-xl bg-white/20 active:bg-white/30 font-medium text-sm touch-target"
+          >
+            <PrinterIcon className="w-4 h-4" />
+            Reimprimir
+          </button>
         </div>
       )}
 
@@ -988,6 +1016,8 @@ export const SalesPage = ({ app, appId }) => {
     transferencia: "📱 Transferencia",
     tarjeta: "💳 Tarjeta",
   };
+  const { settings: deviceSettings } = useDeviceSettings();
+  const reprint = (order) => printTicket(order, deviceSettings, { eventName: currentEvent?.name });
 
   return (
     <div className="space-y-4 sm:space-y-6 pb-safe">
@@ -1016,6 +1046,7 @@ export const SalesPage = ({ app, appId }) => {
             appId={appId}
             sessionId={currentSession?.id}
             eventId={currentEvent?.id || null}
+            eventName={currentEvent?.name || null}
           />
         )}
       </Modal>
@@ -1129,7 +1160,7 @@ export const SalesPage = ({ app, appId }) => {
                   <div className="flex justify-between items-start mb-2">
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-bold text-primary text-sm">
-                        #{order.orderNumber || order.id?.slice(-6).toUpperCase()}
+                        {order.ticket || `#${order.orderNumber || order.id?.slice(-6).toUpperCase()}`}
                       </span>
                       <span className="text-xs text-gray-500">
                         {order.createdAt?.toDate?.().toLocaleTimeString("es-CL", {
@@ -1157,6 +1188,11 @@ export const SalesPage = ({ app, appId }) => {
                     {order.notes && (
                       <span className="text-xs text-orange-600">📝 {order.notes}</span>
                     )}
+                    {deviceSettings.printEnabled && (
+                      <button type="button" onClick={() => reprint(order)} className="flex items-center gap-1 px-3 py-2 text-xs font-medium text-pink-700 bg-pink-50 rounded-lg active:bg-pink-100 touch-target">
+                        <PrinterIcon className="w-4 h-4" /> Reimprimir
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1172,6 +1208,7 @@ export const SalesPage = ({ app, appId }) => {
                     <th className="px-4 lg:px-6 py-3 font-medium text-gray-500">Método</th>
                     <th className="px-4 lg:px-6 py-3 font-medium text-gray-500">Hora</th>
                     <th className="px-4 lg:px-6 py-3 font-medium text-gray-500 text-right">Total</th>
+                    <th className="px-2 py-3"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1183,7 +1220,7 @@ export const SalesPage = ({ app, appId }) => {
                       }`}
                     >
                       <td className="px-4 lg:px-6 py-3 font-mono font-medium text-primary">
-                        {order.orderNumber || order.id?.slice(-6).toUpperCase()}
+                        {order.ticket || order.orderNumber || order.id?.slice(-6).toUpperCase()}
                       </td>
                       <td className="px-4 lg:px-6 py-3">
                         <div className="max-w-xs">
@@ -1213,6 +1250,13 @@ export const SalesPage = ({ app, appId }) => {
                       </td>
                       <td className="px-4 lg:px-6 py-3 font-bold text-right text-green-600">
                         ${order.total?.toLocaleString("es-CL")}
+                      </td>
+                      <td className="px-2 py-3 text-right">
+                        {deviceSettings.printEnabled && (
+                          <button type="button" onClick={() => reprint(order)} className="p-2 text-pink-700 hover:bg-pink-50 rounded-lg" title="Reimprimir comanda" aria-label="Reimprimir comanda">
+                            <PrinterIcon className="w-4 h-4" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

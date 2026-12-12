@@ -24,6 +24,7 @@ import { ReportsPage } from "./pages/ReportsPage";
 
 import { ConnectionBadge } from "./components/ConnectionBadge";
 import { DeviceSettingsModal } from "./components/DeviceSettingsModal";
+import { TicketPrint } from "./components/TicketPrint";
 
 import {
   ShoppingCartIcon,
@@ -199,6 +200,7 @@ export default function App() {
       <AuthProvider app={app}>
         <AuthenticatedApp />
       </AuthProvider>
+      <TicketPrint />
     </ToastProvider>
   );
 }
