@@ -18,11 +18,11 @@ import { Modal, StatCard, Button } from "../components/UI";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { useDeviceSettings } from "../hooks/useDeviceSettings";
 import { takeNextTicket } from "../lib/ticket";
+import { quickCashAmounts, rankProducts } from "../lib/cashMath";
 import { addMovement, eventInventoryPath, ordersPath, productsPath } from "../lib/stockOps";
 import {
   PlusCircleIcon,
   Trash2Icon,
-  ImageIcon,
   DollarSignIcon,
   ShoppingCartIcon,
   StarIcon,
@@ -30,7 +30,6 @@ import {
   CreditCardIcon,
   SmartphoneIcon,
   CheckCircleIcon,
-  PrinterIcon,
   MinusIcon,
   PlusIcon,
   SearchIcon,
@@ -138,17 +137,9 @@ const SaleConfirmation = ({ order, onClose, onNewSale }) => {
 const CashPaymentModal = ({ isOpen, onClose, total, onConfirm }) => {
   const [cashReceived, setCashReceived] = useState("");
   
-  const denominations = [1000, 2000, 5000, 10000, 20000, 50000];
+  const quickAmounts = quickCashAmounts(total);
   const change = cashReceived ? parseInt(cashReceived) - total : 0;
   const isValid = cashReceived && parseInt(cashReceived) >= total;
-  
-  const handleDenomination = (amount) => {
-    setCashReceived(amount.toString());
-  };
-  
-  const handleExact = () => {
-    setCashReceived(total.toString());
-  };
   
   const handleConfirm = () => {
     if (isValid) {
@@ -158,6 +149,23 @@ const CashPaymentModal = ({ isOpen, onClose, total, onConfirm }) => {
       });
     }
   };
+
+  // Enter confirma (aunque el foco esté en un botón de monto rápido)
+  const confirmRef = useRef(handleConfirm);
+  useEffect(() => {
+    confirmRef.current = handleConfirm;
+  });
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        confirmRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [isOpen]);
 
   // Reset cuando se abre el modal
   useEffect(() => {
@@ -196,36 +204,29 @@ const CashPaymentModal = ({ isOpen, onClose, total, onConfirm }) => {
           </div>
         </div>
 
-        {/* Botones de denominaciones rápidas */}
+        {/* Montos rápidos: exacto y billetes que cubren el total */}
         <div>
-          <p className="text-sm font-medium text-gray-600 mb-2">Billetes rápidos</p>
+          <p className="text-sm font-medium text-gray-600 mb-2">Monto rápido</p>
           <div className="grid grid-cols-3 gap-2">
-            {denominations.map((amount) => (
+            {quickAmounts.map(({ amount, exact }) => (
               <button
-                key={amount}
+                key={exact ? "exact" : amount}
                 type="button"
-                onClick={() => handleDenomination(amount)}
-                className={`py-3 px-2 rounded-xl font-semibold text-sm transition-all touch-target ${
+                onClick={() => setCashReceived(amount.toString())}
+                className={`py-3 px-2 rounded-xl font-semibold text-base transition-all touch-target ${
+                  exact ? "col-span-3 " : ""
+                }${
                   parseInt(cashReceived) === amount
                     ? "bg-green-500 text-white shadow-md"
-                    : "bg-gray-100 text-gray-700 active:bg-gray-200"
+                    : exact
+                      ? "bg-blue-100 text-blue-700 active:bg-blue-200"
+                      : "bg-gray-100 text-gray-700 active:bg-gray-200"
                 }`}
               >
-                ${amount.toLocaleString("es-CL")}
+                {exact ? `💯 Exacto ($${amount.toLocaleString("es-CL")})` : `$${amount.toLocaleString("es-CL")}`}
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={handleExact}
-            className={`w-full mt-2 py-3 rounded-xl font-semibold text-sm transition-all touch-target ${
-              parseInt(cashReceived) === total
-                ? "bg-blue-500 text-white shadow-md"
-                : "bg-blue-100 text-blue-700 active:bg-blue-200"
-            }`}
-          >
-            💯 Monto Exacto (${total.toLocaleString("es-CL")})
-          </button>
         </div>
 
         {/* Vuelto calculado */}
@@ -266,41 +267,11 @@ const CashPaymentModal = ({ isOpen, onClose, total, onConfirm }) => {
             className="flex-1 px-4 py-3 text-base font-medium text-white bg-green-600 rounded-xl shadow-sm active:bg-green-700 disabled:bg-gray-300 disabled:text-gray-500 touch-target flex items-center justify-center gap-2"
           >
             <CoinsIcon className="w-5 h-5" />
-            Confirmar
+            Confirmar (Enter)
           </button>
         </div>
       </div>
     </Modal>
-  );
-};
-
-// Selector de Medio de Pago - Compacto
-const PaymentMethodSelector = ({ selected, onChange }) => {
-  const methods = [
-    { id: "efectivo", label: "Efectivo", icon: BanknoteIcon, color: "green" },
-    { id: "transferencia", label: "Transfer", icon: SmartphoneIcon, color: "blue" },
-    { id: "tarjeta", label: "Tarjeta", icon: CreditCardIcon, color: "purple" },
-  ];
-
-  return (
-    <div className="grid grid-cols-3 gap-1.5">
-      {methods.map(({ id, label, icon: Icon }) => (
-        <button
-          key={id}
-          type="button"
-          onClick={() => onChange(id)}
-          className={`p-1.5 sm:p-2 rounded-lg border transition-all flex flex-col items-center gap-0.5 touch-target active:scale-95 ${
-            selected === id
-              ? "border-green-500 bg-green-50 text-green-700"
-              : "border-gray-200 text-gray-600 active:bg-gray-100"
-          }`}
-          style={{ minHeight: '40px' }}
-        >
-          <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
-          <span className="text-[10px] sm:text-xs font-medium">{label}</span>
-        </button>
-      ))}
-    </div>
   );
 };
 
@@ -347,13 +318,12 @@ const AssignBarcodeModal = ({ isOpen, code, products, onClose, onPick }) => {
 };
 
 // Formulario de Venta
-const SalesForm = ({ userId, products, masterProducts = [], onSaleComplete, app, appId, sessionId, eventId }) => {
+const SalesForm = ({ userId, products, masterProducts = [], rankOrders = [], onSaleComplete, app, appId, sessionId, eventId }) => {
   const { showToast } = useToast();
   const { settings } = useDeviceSettings();
   const db = getFirestore(app);
   const [cart, setCart] = useState({});
   const [isLoading, setIsLoading] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState("efectivo");
   const [notes, setNotes] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [isCartExpanded, setIsCartExpanded] = useState(false); // Para móvil
@@ -361,6 +331,10 @@ const SalesForm = ({ userId, products, masterProducts = [], onSaleComplete, app,
   const [flashId, setFlashId] = useState(null);
   const [unknownCode, setUnknownCode] = useState(null);
   const [showAssign, setShowAssign] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [lastSale, setLastSale] = useState(null);
+  const lastSaleTimer = useRef(null);
+  const quickMode = settings.printEnabled && settings.autoPrint;
   const flashTimer = useRef(null);
   const unknownTimer = useRef(null);
 
@@ -368,6 +342,7 @@ const SalesForm = ({ userId, products, masterProducts = [], onSaleComplete, app,
     () => () => {
       clearTimeout(flashTimer.current);
       clearTimeout(unknownTimer.current);
+      clearTimeout(lastSaleTimer.current);
     },
     []
   );
@@ -477,26 +452,52 @@ const SalesForm = ({ userId, products, masterProducts = [], onSaleComplete, app,
     [cart]
   );
 
-  // Función para iniciar el proceso de venta
-  const initiateSubmitSale = () => {
-    if (Object.keys(cart).length === 0) return;
-    
-    // Si es efectivo, mostrar modal de calculadora de vuelto
-    if (paymentMethod === "efectivo") {
+  // Cobro en un toque: cada medio de pago cobra directo. Efectivo abre el vuelto.
+  const charge = (method) => {
+    if (Object.keys(cart).length === 0 || isLoading) return;
+    if (method === "efectivo") {
       setShowCashModal(true);
     } else {
-      // Para otros métodos, procesar directamente
-      handleSubmitSale(null);
+      handleSubmitSale(method, null);
     }
   };
 
-  // Callback cuando se confirma pago en efectivo
   const handleCashPaymentConfirm = (data) => {
     setShowCashModal(false);
-    handleSubmitSale(data);
+    handleSubmitSale("efectivo", data);
   };
 
-  const handleSubmitSale = async (cashData = null) => {
+  const clearCart = () => {
+    setCart({});
+    setNotes("");
+    setConfirmClear(false);
+  };
+
+  // Atajos de teclado (PC): F1 efectivo, F2 tarjeta, F3 transferencia, Esc vacía el pedido.
+  const keyRef = useRef(null);
+  useEffect(() => {
+    keyRef.current = (e) => {
+      if (showCashModal || showAssign) return;
+      const hasItems = Object.keys(cart).length > 0;
+      if (e.key === "F1" || e.key === "F2" || e.key === "F3") {
+        e.preventDefault();
+        charge(e.key === "F1" ? "efectivo" : e.key === "F2" ? "tarjeta" : "transferencia");
+      } else if (e.key === "Escape") {
+        if (confirmClear) setConfirmClear(false);
+        else if (hasItems) setConfirmClear(true);
+      } else if (e.key === "Enter" && confirmClear) {
+        e.preventDefault();
+        clearCart();
+      }
+    };
+  });
+  useEffect(() => {
+    const onKey = (e) => keyRef.current?.(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const handleSubmitSale = async (paymentMethod, cashData = null) => {
     if (Object.keys(cart).length === 0 || isLoading) return;
     setIsLoading(true);
 
@@ -575,8 +576,17 @@ const SalesForm = ({ userId, products, masterProducts = [], onSaleComplete, app,
         showToast("Una venta no se pudo sincronizar. Revisa tus permisos o conexión.", "error");
       });
 
-      showToast("¡Venta registrada con éxito!");
-      onSaleComplete({ id: orderRef.id, ...orderData });
+      const order = { id: orderRef.id, ...orderData };
+      if (quickMode) {
+        // Caja lista para la siguiente venta: aviso compacto, sin pantalla intermedia
+        clearCart();
+        setLastSale(order);
+        clearTimeout(lastSaleTimer.current);
+        lastSaleTimer.current = setTimeout(() => setLastSale(null), 4000);
+      } else {
+        showToast("¡Venta registrada con éxito!");
+        onSaleComplete(order);
+      }
     } catch (error) {
       console.error("Error al registrar la venta:", error);
       showToast("Hubo un error al registrar la venta", "error");
@@ -585,22 +595,13 @@ const SalesForm = ({ userId, products, masterProducts = [], onSaleComplete, app,
     }
   };
 
-  const filteredProducts = useMemo(() => {
-    if (!searchTerm) return products;
-    return products.filter((p) =>
-      p.name.toLowerCase().includes(searchTerm.toLowerCase())
-    );
-  }, [products, searchTerm]);
+  // Más vendidos primero (del evento o del día), luego alfabético
+  const rankedProducts = useMemo(() => rankProducts(products, rankOrders), [products, rankOrders]);
 
-  const groupedProducts = useMemo(() => {
-    if (filteredProducts.length === 0) return {};
-    return filteredProducts.reduce((acc, product) => {
-      const category = product.category || "Sin Categoría";
-      if (!acc[category]) acc[category] = [];
-      acc[category].push(product);
-      return acc;
-    }, {});
-  }, [filteredProducts]);
+  const filteredProducts = useMemo(() => {
+    if (!searchTerm) return rankedProducts;
+    return rankedProducts.filter((p) => p.name.toLowerCase().includes(searchTerm.toLowerCase()));
+  }, [rankedProducts, searchTerm]);
 
   return (
     <div className="flex flex-col lg:flex-row h-[calc(100vh-180px)] sm:h-[75vh] overflow-hidden">
@@ -657,60 +658,38 @@ const SalesForm = ({ userId, products, masterProducts = [], onSaleComplete, app,
           </div>
         )}
 
-        {Object.keys(groupedProducts).sort().map((category) => (
-          <div key={category}>
-            <h3 className="font-bold text-primary-dark text-xs sm:text-sm sticky top-10 bg-white/95 backdrop-blur-sm py-1 z-[5]">
-              {category}
-            </h3>
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-1.5 sm:gap-2">
-              {groupedProducts[category].map((product) => (
-                <button
-                  key={product.id}
-                  onClick={() => addToCart(product)}
-                  disabled={product.stock === 0}
-                  className={`relative p-1.5 sm:p-2 text-center bg-white rounded-lg shadow-sm border focus:outline-none focus:border-secondary active:scale-95 active:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-all flex flex-col justify-center items-center touch-manipulation ${flashId === product.id ? "ring-4 ring-green-400 border-green-400" : "border-gray-200"}`}
-                >
-                  {product.imageUrl ? (
-                    <img
-                      src={product.imageUrl}
-                      alt={product.name}
-                      className="w-10 h-10 sm:w-12 sm:h-12 object-contain mb-0.5"
-                      onError={(e) => {
-                        e.target.onerror = null;
-                        e.target.src = "";
-                        e.target.style.display = "none";
-                      }}
-                    />
-                  ) : (
-                    <div className="w-10 h-10 sm:w-12 sm:h-12 mb-0.5 flex items-center justify-center">
-                      <ImageIcon className="w-5 h-5 sm:w-6 sm:h-6 text-gray-300" />
-                    </div>
-                  )}
-                  <span className="font-medium text-[9px] sm:text-[10px] text-text-primary leading-tight line-clamp-2 w-full">
-                    {product.name}
-                  </span>
-                  <span className="block text-[10px] sm:text-xs text-secondary font-bold">
-                    ${product.price.toLocaleString("es-CL")}
-                  </span>
-                  <span
-                    className={`absolute top-0.5 right-0.5 text-[8px] font-bold px-1 rounded-full ${
-                      product.stock <= 5
-                        ? "bg-red-100 text-red-600"
-                        : "bg-green-100 text-green-600"
-                    }`}
-                  >
-                    {product.stock}
-                  </span>
-                  {cart[product.id] && (
-                    <span className="absolute top-0.5 left-0.5 bg-secondary text-white text-[8px] sm:text-[10px] font-bold w-4 h-4 sm:w-5 sm:h-5 rounded-full flex items-center justify-center">
-                      {cart[product.id].quantity}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+          {filteredProducts.map((product) => (
+            <button
+              key={product.id}
+              onClick={() => addToCart(product)}
+              disabled={product.stock === 0}
+              className={`relative p-2 text-center bg-white rounded-xl shadow-sm border-2 min-h-[88px] focus:outline-none focus:border-secondary active:scale-95 active:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-all flex flex-col justify-center items-center touch-manipulation ${flashId === product.id ? "ring-4 ring-green-400 border-green-400" : "border-gray-200"}`}
+            >
+              <span className="font-semibold text-sm text-text-primary leading-tight line-clamp-2 w-full">
+                {product.name}
+              </span>
+              <span className="block text-base text-secondary font-bold mt-0.5">
+                ${product.price.toLocaleString("es-CL")}
+              </span>
+              <span
+                className={`absolute top-1 right-1 text-[10px] font-bold px-1.5 rounded-full ${
+                  product.stock <= 5 ? "bg-red-100 text-red-600" : "bg-green-100 text-green-600"
+                }`}
+              >
+                {product.stock}
+              </span>
+              {cart[product.id] && (
+                <span className="absolute top-1 left-1 bg-secondary text-white text-xs font-bold min-w-[22px] h-[22px] px-1 rounded-full flex items-center justify-center">
+                  {cart[product.id].quantity}
+                </span>
+              )}
+            </button>
+          ))}
+          {filteredProducts.length === 0 && (
+            <p className="col-span-full text-center text-sm text-gray-500 py-6">Sin resultados</p>
+          )}
+        </div>
       </div>
 
       {/* Carrito - Sidebar en desktop, expandible en móvil */}
@@ -788,9 +767,8 @@ const SalesForm = ({ userId, products, masterProducts = [], onSaleComplete, app,
             )}
           </div>
 
-          {/* Notas, método de pago y total */}
-          <div className="border-t p-2 sm:p-3 space-y-2">
-            {/* Notas */}
+          {/* Notas */}
+          <div className="border-t p-2 sm:p-3">
             <input
               type="text"
               placeholder="Notas..."
@@ -800,31 +778,68 @@ const SalesForm = ({ userId, products, masterProducts = [], onSaleComplete, app,
               className="w-full px-3 py-2 text-xs sm:text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-pink-400 touch-target"
               autoComplete="off"
             />
+          </div>
+        </div>
 
-            {/* Método de pago */}
-            <div>
-              <p className="text-[10px] sm:text-xs font-medium text-gray-600 mb-1">Método:</p>
-              <PaymentMethodSelector
-                selected={paymentMethod}
-                onChange={setPaymentMethod}
-              />
-            </div>
-
-            {/* Total y botón */}
-            <div className="flex justify-between items-center">
-              <span className="font-bold text-lg sm:text-xl text-text-primary">Total:</span>
-              <span className="font-bold text-xl sm:text-2xl text-green-600">${total.toLocaleString("es-CL")}</span>
-            </div>
-            <button
-              onClick={(e) => { e.stopPropagation(); initiateSubmitSale(); }}
-              disabled={isLoading || Object.keys(cart).length === 0}
-              className="w-full py-2.5 sm:py-3 text-white text-sm sm:text-base font-bold bg-green-600 rounded-lg shadow active:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 touch-target"
-            >
-              {isLoading ? "Procesando..." : <>Cobrar ${total.toLocaleString("es-CL")}</>}
-            </button>
+        {/* Total y cobro en un toque (siempre visible) */}
+        <div className="border-t p-2 sm:p-3 space-y-2 bg-gray-50">
+          <div className="flex justify-between items-center">
+            <span className="font-bold text-lg sm:text-xl text-text-primary">Total:</span>
+            <span className="font-bold text-2xl text-green-600">${total.toLocaleString("es-CL")}</span>
+          </div>
+          {Object.keys(cart).length > 0 &&
+            (confirmClear ? (
+              <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg p-2 text-sm" role="alert">
+                <span className="flex-1 text-red-800">¿Vaciar el pedido?</span>
+                <button type="button" onClick={clearCart} className="px-3 py-2 rounded-lg bg-red-600 text-white font-medium touch-target">
+                  Sí, vaciar
+                </button>
+                <button type="button" onClick={() => setConfirmClear(false)} className="px-3 py-2 rounded-lg bg-white border border-gray-300 text-gray-700 touch-target">
+                  No
+                </button>
+              </div>
+            ) : (
+              <button type="button" onClick={() => setConfirmClear(true)} className="text-xs text-red-600 underline min-h-[44px] sm:min-h-0">
+                Vaciar pedido (Esc)
+              </button>
+            ))}
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { id: "efectivo", label: "Efectivo", key: "F1", icon: BanknoteIcon, cls: "bg-green-600 active:bg-green-700" },
+              { id: "tarjeta", label: "Tarjeta", key: "F2", icon: CreditCardIcon, cls: "bg-purple-600 active:bg-purple-700" },
+              { id: "transferencia", label: "Transfer.", key: "F3", icon: SmartphoneIcon, cls: "bg-blue-600 active:bg-blue-700" },
+            ].map(({ id, label, key, icon: Icon, cls }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={(e) => { e.stopPropagation(); charge(id); }}
+                disabled={isLoading || Object.keys(cart).length === 0}
+                className={`min-h-[56px] rounded-xl text-white font-bold shadow flex flex-col items-center justify-center gap-0.5 disabled:bg-gray-300 disabled:cursor-not-allowed transition-all active:scale-[0.98] touch-manipulation ${cls}`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-sm">{label}</span>
+                <span className="hidden lg:block text-[10px] opacity-70 -mt-0.5">{key}</span>
+              </button>
+            ))}
           </div>
         </div>
       </div>
+
+      {lastSale && (
+        <div
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-[70] bg-green-600 text-white rounded-2xl shadow-xl px-4 py-3 flex items-center gap-3 max-w-[95vw]"
+          role="status"
+          aria-live="polite"
+        >
+          <CheckCircleIcon className="w-6 h-6 flex-shrink-0" />
+          <span className="font-bold text-base sm:text-lg">
+            {lastSale.ticket} · ${lastSale.total.toLocaleString("es-CL")}
+            {lastSale.paymentMethod === "efectivo" && lastSale.changeGiven > 0 && (
+              <> · vuelto ${lastSale.changeGiven.toLocaleString("es-CL")}</>
+            )}
+          </span>
+        </div>
+      )}
 
       <AssignBarcodeModal
         isOpen={showAssign}
@@ -915,6 +930,12 @@ export const SalesPage = ({ app, appId }) => {
     });
   }, [orders]);
 
+  // Órdenes para ordenar la grilla: las del evento abierto, o las de hoy
+  const rankOrders = useMemo(
+    () => (currentEvent ? orders.filter((o) => o.eventId === currentEvent.id) : todayOrders),
+    [orders, todayOrders, currentEvent]
+  );
+
   const dashboardStats = useMemo(() => {
     const totalRevenue = todayOrders.reduce((sum, order) => sum + (order.total || 0), 0);
     const totalOrders = todayOrders.length;
@@ -989,6 +1010,7 @@ export const SalesPage = ({ app, appId }) => {
             userId={user?.uid}
             products={availableProducts}
             masterProducts={masterProducts}
+            rankOrders={rankOrders}
             onSaleComplete={handleSaleComplete}
             app={app}
             appId={appId}
