@@ -30,7 +30,7 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
     let productsWithStock = 0;
 
     eventInventory.forEach((item) => {
-      const sold = (item.initialStock || 0) - (item.stock || 0);
+      const sold = item.sold || 0;
       totalSold += sold;
       totalRevenue += sold * (item.price || 0);
       if (item.stock > 0) productsWithStock++;
@@ -41,15 +41,12 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
 
   // Obtener productos vendidos (con venta > 0)
   const soldProducts = eventInventory?.filter((item) => {
-    const sold = (item.initialStock || 0) - (item.stock || 0);
+    const sold = item.sold || 0;
     return sold > 0;
   }) || [];
 
   // Obtener productos con stock剩余
   const remainingProducts = eventInventory?.filter((item) => item.stock > 0) || [];
-
-  // Productos exclusivos del evento (no existen en el maestro)
-  const exclusiveProducts = eventInventory?.filter((item) => item.isEventExclusive) || [];
 
   const handleDecisionChange = (productId, decision) => {
     setDecisions((prev) => ({
@@ -75,7 +72,7 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
 
   // Helper para calcular vendidos de un item
   const getSoldQuantity = (item) => {
-    return (item.initialStock || 0) - (item.stock || 0);
+    return item.sold || 0;
   };
 
   if (!isOpen) return null;
@@ -147,7 +144,6 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
             <div className="space-y-2 max-h-[30vh] overflow-y-auto">
               {remainingProducts.map((item) => {
                 const isExclusive = item.isEventExclusive;
-                const isImported = !isExclusive && item.productId; // Producto importado del maestro
                 
                 return (
                   <div

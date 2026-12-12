@@ -3,7 +3,6 @@ import { useEvent } from "../contexts/EventContext";
 import { EventCreateModal } from "../components/EventCreateModal";
 import { EventCloseModal } from "../components/EventCloseModal";
 import { Modal, Button, StatCard } from "../components/UI";
-import { useToast } from "../contexts/ToastContext";
 import {
   PlusCircleIcon,
   CalendarIcon,
@@ -14,8 +13,7 @@ import {
   UnlockIcon,
 } from "../components/Icons";
 
-export const EventsPage = ({ app, appId }) => {
-  const { showToast } = useToast();
+export const EventsPage = () => {
   const {
     currentEvent,
     events,
@@ -33,11 +31,25 @@ export const EventsPage = ({ app, appId }) => {
   const closedEvents = events.filter((e) => e.status === "closed");
 
   const handleCreateEvent = async (name, date, importFromMaster, selectedProducts) => {
-    await createEvent(name, date, importFromMaster, selectedProducts);
+    const lines = (importFromMaster ? selectedProducts : []).map((p) => ({
+      productId: p.id,
+      name: p.name,
+      price: p.price,
+      cost: p.cost || 0,
+      category: p.category,
+      imageUrl: p.imageUrl,
+      quantity: Math.min(p.initialStock, p.stock),
+    }));
+    await createEvent(name, date, lines);
   };
 
-  const handleCloseEvent = async (eventId, decisions) => {
-    await closeEvent(eventId, decisions);
+  // decisions: { [productId]: "reintegrate" | "discard" }. "discard" = contar 0 (todo a merma).
+  const handleCloseEvent = async (eventId, decisions = {}) => {
+    const counted = {};
+    Object.entries(decisions).forEach(([productId, decision]) => {
+      if (decision === "discard") counted[productId] = 0;
+    });
+    await closeEvent(eventId, counted);
   };
 
   const formatDate = (timestamp) => {

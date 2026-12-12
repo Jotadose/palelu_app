@@ -6,13 +6,26 @@ import {
   where,
   limit,
   onSnapshot,
-  addDoc,
-  updateDoc,
-  deleteDoc,
   doc,
   getDocs,
+  increment,
   Timestamp,
 } from "firebase/firestore";
+import {
+  addMovement,
+  clean,
+  commitOps,
+  eventInventoryPath,
+  eventsPath as eventsPathOf,
+  ordersPath as ordersPathOf,
+  productsPath as productsPathOf,
+} from "../lib/stockOps";
+import {
+  buildEventSummary,
+  closingLine,
+  expectedRemaining,
+  normalizeInventoryItem,
+} from "../lib/inventoryMath";
 
 const EventContext = createContext();
 
@@ -24,40 +37,27 @@ export const useEvent = () => {
   return context;
 };
 
+const toMillis = (ts) => ts?.toDate?.().getTime() || 0;
+
 export const EventProvider = ({ children, app, appId, userId }) => {
   const [currentEvent, setCurrentEvent] = useState(null);
   const [events, setEvents] = useState([]);
   const [eventInventory, setEventInventory] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const db = getFirestore(app);
-  const eventsPath = `artifacts/${appId}/public/data/events`;
-  const masterProductsPath = `artifacts/${appId}/public/data/products`;
+  const db = useMemo(() => getFirestore(app), [app]);
+  const eventsPath = eventsPathOf(appId);
+  const productsPath = productsPathOf(appId);
+  const currentEventId = currentEvent?.id || null;
 
-  // Escuchar eventos activos (status="open")
+  // 1) Evento abierto (status = "open")
   useEffect(() => {
     if (!userId) return;
-
-    const q = query(
-      collection(db, eventsPath),
-      where("status", "==", "open"),
-      limit(1)
-    );
-
+    const q = query(collection(db, eventsPath), where("status", "==", "open"), limit(1));
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        if (!snapshot.empty) {
-          const eventDoc = snapshot.docs[0];
-          const eventData = { id: eventDoc.id, ...eventDoc.data() };
-          setCurrentEvent(eventData);
-          
-          // Cargar inventario del evento
-          loadEventInventory(eventDoc.id);
-        } else {
-          setCurrentEvent(null);
-          setEventInventory([]);
-        }
+        setCurrentEvent(snapshot.empty ? null : { id: snapshot.docs[0].id, ...snapshot.docs[0].data() });
         setIsLoading(false);
       },
       (error) => {
@@ -66,204 +66,300 @@ export const EventProvider = ({ children, app, appId, userId }) => {
         setIsLoading(false);
       }
     );
-
     return () => unsubscribe();
   }, [db, eventsPath, userId]);
 
-  // Escuchar todos los eventos (para lista)
+  // 2) Inventario del evento abierto (se cierra al cambiar/cerrar el evento)
   useEffect(() => {
-    if (!userId) return;
-
-    const q = query(collection(db, eventsPath));
-
+    if (!userId || !currentEventId) {
+      setEventInventory([]);
+      return;
+    }
+    const q = query(collection(db, eventInventoryPath(appId, currentEventId)));
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        const eventsData = snapshot.docs
-          .map((doc) => ({ id: doc.id, ...doc.data() }))
-          .sort((a, b) => {
-            const dateA = a.createdAt?.toDate?.() || new Date(0);
-            const dateB = b.createdAt?.toDate?.() || new Date(0);
-            return dateB - dateA;
-          });
-        setEvents(eventsData);
+        setEventInventory(snapshot.docs.map((d) => normalizeInventoryItem({ id: d.id, ...d.data() })));
       },
-      (error) => {
-        console.error("Error escuchando eventos:", error);
-      }
+      (error) => console.error("Error escuchando inventario del evento:", error)
     );
+    return () => unsubscribe();
+  }, [db, appId, userId, currentEventId]);
 
+  // 3) Todos los eventos (lista)
+  useEffect(() => {
+    if (!userId) return;
+    const unsubscribe = onSnapshot(
+      query(collection(db, eventsPath)),
+      (snapshot) => {
+        setEvents(
+          snapshot.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
+        );
+      },
+      (error) => console.error("Error escuchando eventos:", error)
+    );
     return () => unsubscribe();
   }, [db, eventsPath, userId]);
 
-  // Función para cargar inventario del evento
-  const loadEventInventory = async (eventId) => {
-    const inventoryPath = `${eventsPath}/${eventId}/eventInventories`;
-    const q = query(collection(db, inventoryPath));
-    
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const inventoryData = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setEventInventory(inventoryData);
+  // --- Lecturas puntuales ---
+  const getMasterProducts = async () => {
+    const snapshot = await getDocs(query(collection(db, productsPath)));
+    return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+  };
+
+  const fetchEventInventory = async (eventId) => {
+    const snapshot = await getDocs(query(collection(db, eventInventoryPath(appId, eventId))));
+    return snapshot.docs.map((d) => normalizeInventoryItem({ id: d.id, ...d.data() }));
+  };
+
+  const fetchEventOrders = async (eventId) => {
+    const q = query(collection(db, ordersPathOf(appId)), where("eventId", "==", eventId));
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+  };
+
+  // --- Operaciones de stock (todas con increment() y en batch) ---
+
+  // lines: [{ productId, name, price, cost, category, imageUrl, quantity }]
+  // Descuenta de bodega y suma al inventario del evento.
+  const buildLoadOps = (eventId, lines, existingItems) => {
+    const ops = [];
+    lines
+      .filter((l) => l.quantity > 0)
+      .forEach((line) => {
+        const q = Math.floor(line.quantity);
+        const existing = existingItems.find((i) => i.productId === line.productId);
+        const invRef = doc(db, eventInventoryPath(appId, eventId), existing ? existing.id : line.productId);
+        const cost = Number(line.cost) || 0;
+
+        if (existing?.legacy) {
+          // Doc viejo (sin `taken`): se migra a la forma nueva al tocarlo.
+          ops.push((b) =>
+            b.update(invRef, {
+              taken: existing.taken + q,
+              sold: existing.sold,
+              waste: existing.waste,
+              stock: increment(q),
+            })
+          );
+        } else {
+          ops.push((b) =>
+            b.set(
+              invRef,
+              clean({
+                productId: line.productId,
+                name: line.name,
+                price: Number(line.price) || 0,
+                cost,
+                category: line.category || "Otros",
+                imageUrl: line.imageUrl || "",
+                taken: increment(q),
+                sold: increment(0),
+                waste: increment(0),
+                stock: increment(q),
+              }),
+              { merge: true }
+            )
+          );
+        }
+        ops.push((b) => b.update(doc(db, productsPath, line.productId), { stock: increment(-q) }));
+        ops.push((b) =>
+          addMovement(b, db, appId, userId, {
+            productId: line.productId,
+            productName: line.name,
+            type: "salida_evento",
+            quantity: -q,
+            location: "bodega",
+            eventId,
+            unitCost: cost,
+          })
+        );
+      });
+    return ops;
+  };
+
+  const createEvent = async (name, date, lines = [], { copiedFromEventId } = {}) => {
+    if (currentEvent) throw new Error("Ya hay un evento abierto");
+    const eventRef = doc(collection(db, eventsPath));
+    const eventData = clean({
+      name,
+      date,
+      status: "open",
+      createdAt: Timestamp.now(),
+      createdBy: userId,
+      copiedFromEventId,
+    });
+    const ops = [(b) => b.set(eventRef, eventData), ...buildLoadOps(eventRef.id, lines, [])];
+    await commitOps(db, ops);
+    return { id: eventRef.id, ...eventData };
+  };
+
+  const addToEvent = async (lines) => {
+    if (!currentEvent) throw new Error("No hay evento abierto");
+    await commitOps(db, buildLoadOps(currentEvent.id, lines, eventInventory));
+  };
+
+  // Devuelve a bodega unidades que aún están en el evento.
+  const returnToWarehouse = async (productId, quantity) => {
+    if (!currentEvent) throw new Error("No hay evento abierto");
+    const item = eventInventory.find((i) => i.productId === productId);
+    const q = Math.floor(quantity);
+    if (!item || q < 1 || q > item.stock) throw new Error("Cantidad inválida");
+    const invRef = doc(db, eventInventoryPath(appId, currentEvent.id), item.id);
+    const ops = [
+      (b) =>
+        b.update(
+          invRef,
+          item.legacy
+            ? { taken: item.taken - q, sold: item.sold, waste: item.waste, stock: increment(-q) }
+            : { taken: increment(-q), stock: increment(-q) }
+        ),
+      (b) => b.update(doc(db, productsPath, productId), { stock: increment(q) }),
+      (b) =>
+        addMovement(b, db, appId, userId, {
+          productId,
+          productName: item.name,
+          type: "retorno_evento",
+          quantity: q,
+          location: "bodega",
+          eventId: currentEvent.id,
+          unitCost: item.cost || 0,
+        }),
+    ];
+    await commitOps(db, ops);
+  };
+
+  // Crea un producto nuevo en bodega y lo carga de inmediato al evento abierto.
+  // Bodega queda en 0 (alta + salida se anulan) y el evento recibe `quantity`.
+  const createProductForEvent = async ({ name, price, cost = 0, category, imageUrl = "", quantity }) => {
+    if (!currentEvent) throw new Error("No hay evento abierto");
+    const q = Math.floor(quantity);
+    const productRef = doc(collection(db, productsPath));
+    const invRef = doc(db, eventInventoryPath(appId, currentEvent.id), productRef.id);
+    const base = { productId: productRef.id, productName: name, unitCost: cost, eventId: currentEvent.id };
+    const ops = [
+      (b) =>
+        b.set(
+          productRef,
+          clean({ name, price, cost, category, imageUrl, active: true, stock: 0, createdAt: Timestamp.now() })
+        ),
+      (b) =>
+        b.set(invRef, {
+          productId: productRef.id,
+          name,
+          price,
+          cost,
+          category,
+          imageUrl,
+          taken: q,
+          sold: 0,
+          waste: 0,
+          stock: q,
+        }),
+      (b) =>
+        addMovement(b, db, appId, userId, {
+          ...base,
+          type: "ajuste",
+          quantity: q,
+          location: "bodega",
+          reason: "alta de producto durante el evento",
+        }),
+      (b) => addMovement(b, db, appId, userId, { ...base, type: "salida_evento", quantity: -q, location: "bodega" }),
+    ];
+    await commitOps(db, ops);
+    return productRef.id;
+  };
+
+  // Cierra el evento: devuelve lo contado a bodega, registra merma/sobrante y guarda el summary.
+  // countedByProductId: { [productId]: unidades contadas } (por defecto, lo esperado).
+  const closeEvent = async (eventId, countedByProductId = {}, orders) => {
+    const items = await fetchEventInventory(eventId);
+    const ordersList = orders ?? (await fetchEventOrders(eventId));
+    const closingLines = {};
+    const ops = [];
+
+    items.forEach((item) => {
+      const counted = countedByProductId[item.productId];
+      const line = closingLine(item, counted ?? expectedRemaining(item));
+      closingLines[item.productId] = line;
+      const base = { productId: item.productId, productName: item.name, eventId, unitCost: item.cost || 0 };
+      const toWarehouse = line.returned - line.surplus; // lo que volvió "según lo esperado"
+
+      if (line.returned > 0) {
+        if (item.hasProduct) {
+          ops.push((b) => b.update(doc(db, productsPath, item.productId), { stock: increment(line.returned) }));
+        } else if (item.isEventExclusive) {
+          // Evento viejo con producto exclusivo: se crea en bodega con lo que volvió.
+          ops.push((b) =>
+            b.set(
+              doc(collection(db, productsPath)),
+              clean({
+                name: item.name,
+                price: item.price,
+                cost: item.cost || 0,
+                category: item.category || "Otros",
+                imageUrl: item.imageUrl || "",
+                stock: line.returned,
+                active: true,
+                createdAt: Timestamp.now(),
+                createdFromEvent: eventId,
+              })
+            )
+          );
+        }
+      }
+      if (toWarehouse > 0) {
+        ops.push((b) =>
+          addMovement(b, db, appId, userId, { ...base, type: "retorno_evento", quantity: toWarehouse, location: "bodega" })
+        );
+      }
+      if (line.surplus > 0) {
+        ops.push((b) =>
+          addMovement(b, db, appId, userId, {
+            ...base,
+            type: "ajuste",
+            quantity: line.surplus,
+            location: "bodega",
+            reason: "sobrante al cierre del evento",
+          })
+        );
+      }
+      if (line.missing > 0) {
+        ops.push((b) =>
+          addMovement(b, db, appId, userId, {
+            ...base,
+            type: "merma_evento",
+            quantity: -line.missing,
+            location: "evento",
+            reason: "faltante al cierre del evento",
+          })
+        );
+      }
+      ops.push((b) =>
+        b.update(doc(db, eventInventoryPath(appId, eventId), item.id), {
+          taken: line.taken,
+          sold: line.sold,
+          returned: line.returned,
+          waste: line.waste,
+          surplus: line.surplus,
+        })
+      );
     });
 
-    return () => unsubscribe();
-  };
-
-  // Obtener todos los eventos (abiertos y cerrados)
-  const getEvents = () => {
-    return events;
-  };
-
-  // Obtener productos del maestro
-  const getMasterProducts = async () => {
-    const q = query(collection(db, masterProductsPath));
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  };
-
-  // Crear nuevo evento
-  const createEvent = async (name, date, importFromMaster = false, selectedProducts = []) => {
-    try {
-      const eventData = {
-        name,
-        date,
-        status: "open",
-        createdAt: Timestamp.now(),
-        createdBy: userId,
-        importFromMaster,
-        totals: {
-          ventasTotales: 0,
-          efectivo: 0,
-          transferencia: 0,
-          tarjeta: 0,
-        },
-        productsSold: 0,
-      };
-
-      const docRef = await addDoc(collection(db, eventsPath), eventData);
-
-      // Si se importa del maestro, copiar productos al inventario del evento
-      if (importFromMaster && selectedProducts.length > 0) {
-        const inventoryPath = `${eventsPath}/${docRef.id}/eventInventories`;
-        
-        for (const product of selectedProducts) {
-          await addDoc(collection(db, inventoryPath), {
-            productId: product.id,
-            name: product.name,
-            price: product.price,
-            stock: product.initialStock || 0,
-            initialStock: product.initialStock || 0,
-            sold: 0,
-            category: product.category,
-            imageUrl: product.imageUrl,
-          });
-        }
-      }
-
-      return { id: docRef.id, ...eventData };
-    } catch (error) {
-      console.error("Error creando evento:", error);
-      throw error;
-    }
-  };
-
-  // Cerrar evento
-  const closeEvent = async (eventId, decisions = {}) => {
-    try {
-      // decisions: { [productId]: "discard" | "reintegrate" }
-      
-      // Obtener inventario del evento
-      const inventoryPath = `${eventsPath}/${eventId}/eventInventories`;
-      const q = query(collection(db, inventoryPath));
-      const snapshot = await getDocs(q);
-      
-      const inventoryItems = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-
-      // Procesar cada producto según la decisión
-      for (const item of inventoryItems) {
-        const productKey = item.productId || item.id; // Usar id del doc si no hay productId
-        const decision = decisions[productKey] || decisions[item.productId] || "reintegrate";
-        
-        if (decision === "reintegrate") {
-          if (item.isEventExclusive) {
-            // Producto exclusivo del evento → crear en el maestro
-            await addDoc(collection(db, masterProductsPath), {
-              name: item.name,
-              price: item.price,
-              category: item.category || "Otros",
-              imageUrl: item.imageUrl || "",
-              stock: item.stock, // El stock restante se agrega al maestro
-              active: true,
-              createdAt: Timestamp.now(),
-              createdFromEvent: eventId,
-            });
-          } else if (item.productId) {
-            // Producto importado del maestro → reintegrar stock
-            const masterRef = doc(db, masterProductsPath, item.productId);
-            // Obtener stock actual del maestro y sumar
-            const masterSnap = await getDocs(query(collection(db, masterProductsPath), where("__name__", "==", item.productId), limit(1)));
-            if (!masterSnap.empty) {
-              const currentMasterStock = masterSnap.docs[0].data().stock || 0;
-              await updateDoc(masterRef, {
-                stock: currentMasterStock + item.stock,
-              });
-            }
-          }
-        }
-        // Si es "discard", simplemente no se hace nada (el stock se pierde/se registra como merma)
-      }
-
-      // Actualizar evento a cerrado
-      await updateDoc(doc(db, eventsPath, eventId), {
+    const summary = buildEventSummary({ inventory: items, orders: ordersList, closingLines });
+    // El evento se actualiza al final: si algo falla antes, sigue abierto.
+    ops.push((b) =>
+      b.update(doc(db, eventsPath, eventId), {
         status: "closed",
         closedAt: Timestamp.now(),
         closedBy: userId,
-        closingDecisions: decisions,
-      });
-
-      return { success: true };
-    } catch (error) {
-      console.error("Error cerrando evento:", error);
-      throw error;
-    }
-  };
-
-  // Obtener productos disponibles para venta (evento o maestro)
-  const getAvailableProducts = useMemo(() => {
-    if (currentEvent && eventInventory.length > 0) {
-      // Usar inventario del evento
-      return eventInventory.filter(p => p.stock > 0);
-    }
-    return null; // Indica que debe usar el maestro
-  }, [currentEvent, eventInventory]);
-
-  // Actualizar stock del evento ( después de una venta)
-  const updateEventStock = async (productId, quantity) => {
-    if (!currentEvent) return;
-
-    const inventoryPath = `${eventsPath}/${currentEvent.id}/eventInventories`;
-    const q = query(
-      collection(db, inventoryPath),
-      where("productId", "==", productId),
-      limit(1)
+        summary,
+      })
     );
-
-    const snapshot = await getDocs(q);
-    if (!snapshot.empty) {
-      const docRef = snapshot.docs[0].ref;
-      const currentStock = snapshot.docs[0].data().stock;
-      
-      await updateDoc(docRef, {
-        stock: currentStock - quantity,
-        sold: (snapshot.docs[0].data().sold || 0) + quantity,
-      });
-    }
+    await commitOps(db, ops);
+    return summary;
   };
 
   const value = {
@@ -272,17 +368,15 @@ export const EventProvider = ({ children, app, appId, userId }) => {
     eventInventory,
     isLoading,
     isEventActive: !!currentEvent,
-    getEvents,
     getMasterProducts,
+    fetchEventInventory,
+    fetchEventOrders,
     createEvent,
+    addToEvent,
+    returnToWarehouse,
+    createProductForEvent,
     closeEvent,
-    getAvailableProducts,
-    updateEventStock,
   };
 
-  return (
-    <EventContext.Provider value={value}>
-      {children}
-    </EventContext.Provider>
-  );
+  return <EventContext.Provider value={value}>{children}</EventContext.Provider>;
 };

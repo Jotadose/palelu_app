@@ -18,7 +18,7 @@ import {
 } from "../components/Icons";
 
 // Modal de edición de usuario
-const EditUserModal = ({ isOpen, onClose, user, onSave, appId, db }) => {
+const EditUserModal = ({ isOpen, onClose, user, appId, db }) => {
   const [role, setRole] = useState(user?.role || "vendedor");
   const [isLoading, setIsLoading] = useState(false);
   const { showToast } = useToast();
@@ -96,7 +96,6 @@ const EditUserModal = ({ isOpen, onClose, user, onSave, appId, db }) => {
 
 export const UsersPage = ({ app, appId }) => {
   const { user: currentUser, isAdmin } = useAuth();
-  const { showToast } = useToast();
   const db = getFirestore(app);
 
   const [users, setUsers] = useState([]);

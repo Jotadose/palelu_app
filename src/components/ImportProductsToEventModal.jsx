@@ -1,20 +1,14 @@
 import React, { useState, useEffect } from "react";
 import { Modal, Button } from "../components/UI";
 import { useToast } from "../contexts/ToastContext";
-import { 
-  getFirestore, 
-  collection, 
-  addDoc, 
-  getDocs, 
-  query 
-} from "firebase/firestore";
+import { getFirestore, collection, getDocs, query } from "firebase/firestore";
+import { useEvent } from "../contexts/EventContext";
 import { PackageIcon, PlusIcon, MinusIcon } from "../components/Icons";
 
 // Modal para agregar productos del maestro al evento activo
 export const ImportProductsToEventModal = ({ 
   isOpen, 
   onClose, 
-  eventId, 
   appId 
 }) => {
   const { showToast } = useToast();
@@ -23,6 +17,7 @@ export const ImportProductsToEventModal = ({
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingProducts, setIsLoadingProducts] = useState(true);
   const db = getFirestore();
+  const { addToEvent } = useEvent();
 
   // Cargar productos del maestro
   useEffect(() => {
@@ -63,6 +58,7 @@ export const ImportProductsToEventModal = ({
           price: product.price,
           stock: product.stock,
           initialStock: 1, // Default 1
+          cost: product.cost || 0,
           category: product.category,
           imageUrl: product.imageUrl,
         },
@@ -88,20 +84,17 @@ export const ImportProductsToEventModal = ({
 
     setIsLoading(true);
     try {
-      const inventoryPath = `artifacts/${appId}/public/data/events/${eventId}/eventInventories`;
-      
-      for (const product of Object.values(selectedProducts)) {
-        await addDoc(collection(db, inventoryPath), {
-          productId: product.id,
-          name: product.name,
-          price: product.price,
-          category: product.category,
-          imageUrl: product.imageUrl || "",
-          initialStock: product.initialStock,
-          currentStock: product.initialStock,
-          sold: 0,
-        });
-      }
+      await addToEvent(
+        Object.values(selectedProducts).map((p) => ({
+          productId: p.id,
+          name: p.name,
+          price: p.price,
+          cost: p.cost || 0,
+          category: p.category,
+          imageUrl: p.imageUrl,
+          quantity: Math.min(p.initialStock, p.stock),
+        }))
+      );
 
       showToast(`Se importaron ${Object.keys(selectedProducts).length} productos al evento`);
       setSelectedProducts({});

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { initializeApp } from "firebase/app";
-import { getFirestore, setLogLevel } from "firebase/firestore";
+import { setLogLevel } from "firebase/firestore";
 
 import { firebaseConfig } from "./firebaseConfig";
 
@@ -25,11 +25,10 @@ import {
   ChartIcon,
 } from "./components/Icons";
 
-let app, db, appId;
+let app, appId;
 try {
   appId = firebaseConfig.appId;
   app = initializeApp(firebaseConfig);
-  db = getFirestore(app);
   setLogLevel("error");
 } catch (error) {
   console.error("Error al inicializar Firebase.", error);
@@ -120,7 +119,7 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
           <div>
             {page === "sales" && <SalesPage app={app} appId={appId} />}
             {page === "inventory" && <InventoryPage app={app} appId={appId} />}
-            {page === "events" && <EventsPage app={app} appId={appId} />}
+            {page === "events" && <EventsPage />}
             {page === "reports" && <ReportsPage app={app} appId={appId} />}
             {page === "cash" && <CashRegisterPage app={app} appId={appId} />}
           </div>
@@ -140,7 +139,7 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
 };
 
 const AuthenticatedApp = () => {
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, logout } = useAuth();
 
   if (!isAuthReady) {
     return (
@@ -155,7 +154,7 @@ const AuthenticatedApp = () => {
 
   if (!user) return <LoginPage />;
 
-  return <AppWithProviders user={user} onLogout={() => useAuth().logout()} />;
+  return <AppWithProviders user={user} onLogout={logout} />;
 };
 
 export default function App() {

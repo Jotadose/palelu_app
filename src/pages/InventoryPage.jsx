@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   getFirestore,
   collection,
@@ -6,12 +6,15 @@ import {
   onSnapshot,
   addDoc,
   updateDoc,
-  deleteDoc,
   doc,
-  Timestamp,
+  writeBatch,
+  increment,
 } from "firebase/firestore";
 import { useToast } from "../contexts/ToastContext";
+import { useAuth } from "../contexts/AuthContext";
 import { useEvent } from "../contexts/EventContext";
+import { compressImage, convertToBase64 } from "../lib/images";
+import { addMovement, eventInventoryPath, productsPath } from "../lib/stockOps";
 import { Modal } from "../components/UI";
 import { ImportProductsToEventModal } from "../components/ImportProductsToEventModal";
 import {
@@ -37,57 +40,20 @@ const defaultCategories = [
   "Otros",
 ];
 
-// Compresión de imagen
-const compressImage = async (base64Str) => {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.src = base64Str;
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      const maxSize = 400;
-      let width = img.width;
-      let height = img.height;
-      if (width > height) {
-        if (width > maxSize) {
-          height *= maxSize / width;
-          width = maxSize;
-        }
-      } else {
-        if (height > maxSize) {
-          width *= maxSize / height;
-          height = maxSize;
-        }
-      }
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL("image/jpeg", 0.7));
-    };
-  });
-};
-
-const convertToBase64 = (file) => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.readAsDataURL(file);
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = (error) => reject(error);
-  });
-};
-
-// Modal para crear producto exclusivo del evento
-const CreateEventProductModal = ({ isOpen, onClose, eventId, appId, db }) => {
+// Modal para crear un producto nuevo durante el evento (queda en bodega y cargado al evento)
+const CreateEventProductModal = ({ isOpen, onClose }) => {
   const { showToast } = useToast();
+  const { createProductForEvent } = useEvent();
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("");
+  const [cost, setCost] = useState("");
   const [category, setCategory] = useState("Otros");
   const [imageUrl, setImageUrl] = useState("");
   const [imagePreview, setImagePreview] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
-  const [categories, setCategories] = useState(defaultCategories);
+  const categories = defaultCategories;
   const cameraInputRef = useRef(null);
   const fileInputRef = useRef(null);
 
@@ -97,6 +63,7 @@ const CreateEventProductModal = ({ isOpen, onClose, eventId, appId, db }) => {
       setName("");
       setPrice("");
       setStock("");
+      setCost("");
       setCategory("Otros");
       setImageUrl("");
       setImagePreview("");
@@ -137,25 +104,13 @@ const CreateEventProductModal = ({ isOpen, onClose, eventId, appId, db }) => {
     }
     setIsLoading(true);
     try {
-      const productData = {
-        name,
+      await createProductForEvent({
+        name: name.trim(),
         price: parseFloat(price),
-        stock: parseInt(stock, 10),
+        cost: parseFloat(cost) || 0,
         category,
         imageUrl: imageUrl.trim(),
-        active: true,
-        isEventExclusive: true, // Marca como producto exclusivo del evento
-      };
-
-      // Agregar al inventario del evento
-      const inventoryPath = `artifacts/${appId}/public/data/events/${eventId}/eventInventories`;
-      await addDoc(collection(db, inventoryPath), {
-        ...productData,
-        productId: null, // No tiene对应 en el maestro
-        initialStock: parseInt(stock, 10),
-        currentStock: parseInt(stock, 10),
-        sold: 0,
-        createdAt: Timestamp.now(),
+        quantity: parseInt(stock, 10),
       });
 
       showToast("Producto creado para el evento ✓");
@@ -171,7 +126,7 @@ const CreateEventProductModal = ({ isOpen, onClose, eventId, appId, db }) => {
   if (!isOpen) return null;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="🎉 Crear Producto para Evento" fullScreenMobile>
+    <Modal isOpen={isOpen} onClose={onClose} title="🆕 Producto nuevo para el evento" fullScreenMobile>
       <form onSubmit={handleSubmit} className="space-y-4 p-2 sm:p-4">
         {/* Nombre */}
         <div>
@@ -207,7 +162,7 @@ const CreateEventProductModal = ({ isOpen, onClose, eventId, appId, db }) => {
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700">
-              📦 Stock Inicial
+              📦 Cantidad para el evento
             </label>
             <input
               type="number"
@@ -220,6 +175,21 @@ const CreateEventProductModal = ({ isOpen, onClose, eventId, appId, db }) => {
               required
             />
           </div>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700">
+            🧾 Costo unitario (opcional)
+          </label>
+          <input
+            type="number"
+            value={cost}
+            onChange={(e) => setCost(e.target.value)}
+            min="0"
+            step="1"
+            inputMode="numeric"
+            className="mt-1 block w-full px-4 py-3 text-base bg-white border border-gray-300 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-pink-500 touch-target"
+          />
         </div>
 
         {/* Categoría */}
@@ -322,8 +292,9 @@ const CreateEventProductModal = ({ isOpen, onClose, eventId, appId, db }) => {
 };
 
 // Modal de Merma de Producto
-const MermaModal = ({ isOpen, onClose, product, appId, db, onSuccess }) => {
+const MermaModal = ({ isOpen, onClose, product, eventId, appId, db, onSuccess }) => {
   const { showToast } = useToast();
+  const { user } = useAuth();
   const [quantity, setQuantity] = useState(1);
   const [reason, setReason] = useState("vencido");
   const [notes, setNotes] = useState("");
@@ -344,34 +315,33 @@ const MermaModal = ({ isOpen, onClose, product, appId, db, onSuccess }) => {
 
     setIsLoading(true);
     try {
-      const movementData = {
-        productId: product.id,
-        productName: product.name,
-        type: "merma",
-        quantity: -quantity,
-        reason,
-        notes: notes.trim(),
-        previousStock: product.stock,
-        newStock: product.stock - quantity,
-        createdAt: Timestamp.now(),
-      };
+      const batch = writeBatch(db);
+      const isEventProduct = Boolean(product.isEventProduct && eventId);
+      const productId = product.productId || product.id;
 
-      await addDoc(
-        collection(db, `artifacts/${appId}/public/data/inventory_movements`),
-        movementData
-      );
-
-      // Determinar la ruta según si es producto del evento o del maestro
-      let productRef;
-      if (product.isEventProduct) {
-        // Producto del evento
-        productRef = doc(db, `artifacts/${appId}/public/data/events/${product.eventId}/eventInventories`, product.id);
+      if (isEventProduct) {
+        // Merma dentro del evento: baja el stock del evento y suma a su merma
+        batch.update(doc(db, eventInventoryPath(appId, eventId), product.inventoryDocId || product.id), {
+          stock: increment(-quantity),
+          waste: increment(quantity),
+        });
       } else {
-        // Producto del maestro
-        productRef = doc(db, `artifacts/${appId}/public/data/products`, product.id);
+        batch.update(doc(db, productsPath(appId), productId), { stock: increment(-quantity) });
       }
 
-      await updateDoc(productRef, { stock: product.stock - quantity });
+      addMovement(batch, db, appId, user?.uid, {
+        productId,
+        productName: product.name,
+        type: isEventProduct ? "merma_evento" : "merma",
+        quantity: -quantity,
+        location: isEventProduct ? "evento" : "bodega",
+        eventId: isEventProduct ? eventId : undefined,
+        unitCost: product.cost || 0,
+        reason,
+        notes: notes.trim(),
+      });
+
+      await batch.commit();
 
       showToast(`Merma registrada: -${quantity} ${product.name}`);
       onSuccess?.();
@@ -642,8 +612,7 @@ const ProductForm = ({ onClose, appId, db, productToEdit }) => {
 };
 
 export const InventoryPage = ({ app, appId }) => {
-  const { showToast } = useToast();
-  const { currentEvent, eventInventory, isEventActive, getMasterProducts, createEvent } = useEvent();
+  const { currentEvent, eventInventory, isEventActive } = useEvent();
   const db = getFirestore(app);
   const [products, setProducts] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -710,18 +679,6 @@ export const InventoryPage = ({ app, appId }) => {
     setShowCreateEventProductModal(true);
   };
 
-  const handleDelete = async (productId) => {
-    if (window.confirm("¿Estás seguro de que quieres eliminar este producto?")) {
-      try {
-        await deleteDoc(doc(db, `artifacts/${appId}/public/data/products`, productId));
-        showToast("Producto eliminado");
-      } catch (error) {
-        console.error("Error al eliminar producto:", error);
-        showToast("No se pudo eliminar el producto", "error");
-      }
-    }
-  };
-
   return (
     <div className="space-y-4 sm:space-y-6 pb-safe">
       <Modal
@@ -742,6 +699,7 @@ export const InventoryPage = ({ app, appId }) => {
         isOpen={mermaModalOpen}
         onClose={() => setMermaModalOpen(false)}
         product={productForMerma}
+        eventId={currentEvent?.id}
         appId={appId}
         db={db}
         onSuccess={() => setProductForMerma(null)}
@@ -750,16 +708,12 @@ export const InventoryPage = ({ app, appId }) => {
       <ImportProductsToEventModal
         isOpen={showImportModal}
         onClose={() => setShowImportModal(false)}
-        eventId={currentEvent?.id}
         appId={appId}
       />
 
       <CreateEventProductModal
         isOpen={showCreateEventProductModal}
         onClose={() => setShowCreateEventProductModal(false)}
-        eventId={currentEvent?.id}
-        appId={appId}
-        db={db}
       />
 
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -799,7 +753,7 @@ export const InventoryPage = ({ app, appId }) => {
           <span className="text-sm">📦 Inventario de:</span>
           <span className="font-bold text-pink-700">{currentEvent.name}</span>
           <span className="text-xs text-gray-500">
-            ({eventInventory.reduce((sum, p) => sum + (p.currentStock || p.stock || 0), 0)} unid.)
+            ({eventInventory.reduce((sum, p) => sum + (p.stock || 0), 0)} unid.)
           </span>
         </div>
       )}
@@ -844,8 +798,8 @@ export const InventoryPage = ({ app, appId }) => {
               >
                 <PlusCircleIcon className="w-5 h-5 text-green-500" />
                 <div>
-                  <p className="font-medium text-sm">🆕 Crear Producto Exclusivo</p>
-                  <p className="text-xs text-gray-500">Solo para este evento</p>
+                  <p className="font-medium text-sm">🆕 Producto nuevo</p>
+                  <p className="text-xs text-gray-500">Se crea en bodega y se carga al evento</p>
                 </div>
               </button>
             </div>
@@ -909,9 +863,6 @@ export const InventoryPage = ({ app, appId }) => {
                             <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold ${product.stock <= 5 ? "bg-red-100 text-red-600" : "bg-green-100 text-green-600"}`}>
                               {product.stock || product.currentStock || 0}
                             </span>
-                            {inventoryView === "evento" && product.isEventExclusive && (
-                              <span className="block text-[10px] text-orange-500 mt-1">🎉 Exclusivo</span>
-                            )}
                           </div>
                         </div>
                         <div className="flex gap-2 mt-2">
@@ -951,9 +902,6 @@ export const InventoryPage = ({ app, appId }) => {
                             )}
                             <div>
                               <p className="font-medium text-gray-800">{product.name}</p>
-                              {inventoryView === "evento" && product.isEventExclusive && (
-                                <span className="text-[10px] text-orange-500">🎉 Exclusivo del evento</span>
-                              )}
                             </div>
                           </div>
                         </td>

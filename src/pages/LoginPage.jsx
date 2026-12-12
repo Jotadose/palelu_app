@@ -13,7 +13,7 @@ export const LoginPage = () => {
     setLocalError("");
     try {
       await login(email, password);
-    } catch (err) {
+    } catch {
       setLocalError("Correo o contraseña incorrectos.");
     }
   };

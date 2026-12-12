@@ -3,13 +3,10 @@ import {
   getFirestore,
   collection,
   query,
-  where,
   onSnapshot,
-  addDoc,
-  updateDoc,
   doc,
   writeBatch,
-  limit,
+  increment,
   Timestamp,
 } from "firebase/firestore";
 import { useToast } from "../contexts/ToastContext";
@@ -17,6 +14,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useCashSession } from "../contexts/CashSessionContext";
 import { useEvent } from "../contexts/EventContext";
 import { Modal, StatCard, Button } from "../components/UI";
+import { addMovement, eventInventoryPath, ordersPath, productsPath } from "../lib/stockOps";
 import {
   PlusCircleIcon,
   Trash2Icon,
@@ -282,7 +280,7 @@ const PaymentMethodSelector = ({ selected, onChange }) => {
 
   return (
     <div className="grid grid-cols-3 gap-1.5">
-      {methods.map(({ id, label, icon: Icon, color }) => (
+      {methods.map(({ id, label, icon: Icon }) => (
         <button
           key={id}
           type="button"
@@ -303,7 +301,7 @@ const PaymentMethodSelector = ({ selected, onChange }) => {
 };
 
 // Formulario de Venta
-const SalesForm = ({ userId, products, onClose, onSaleComplete, app, appId, sessionId, eventId, updateEventStock }) => {
+const SalesForm = ({ userId, products, onSaleComplete, app, appId, sessionId, eventId }) => {
   const { showToast } = useToast();
   const db = getFirestore(app);
   const [cart, setCart] = useState({});
@@ -313,7 +311,6 @@ const SalesForm = ({ userId, products, onClose, onSaleComplete, app, appId, sess
   const [searchTerm, setSearchTerm] = useState("");
   const [isCartExpanded, setIsCartExpanded] = useState(false); // Para móvil
   const [showCashModal, setShowCashModal] = useState(false);
-  const [cashPaymentData, setCashPaymentData] = useState(null); // { cashReceived, change }
 
   const addToCart = (product) => {
     setCart((prevCart) => {
@@ -384,33 +381,32 @@ const SalesForm = ({ userId, products, onClose, onSaleComplete, app, appId, sess
 
   // Callback cuando se confirma pago en efectivo
   const handleCashPaymentConfirm = (data) => {
-    setCashPaymentData(data);
     setShowCashModal(false);
     handleSubmitSale(data);
   };
 
   const handleSubmitSale = async (cashData = null) => {
-    if (Object.keys(cart).length === 0) return;
+    if (Object.keys(cart).length === 0 || isLoading) return;
     setIsLoading(true);
 
     try {
       const batch = writeBatch(db);
-      const ordersPath = `artifacts/${appId}/public/data/orders`;
-      const productsPath = `artifacts/${appId}/public/data/products`;
+      const cartItems = Object.values(cart);
 
       // Generar número de orden
       const orderNumber = `P${Date.now().toString().slice(-6)}`;
 
-      // Preparar items de la orden
-      const orderItems = Object.values(cart).map((item) => ({
-        productId: item.id,
+      // Items de la orden: productId = id real de bodega; inventoryDocId = doc del evento (si aplica)
+      const orderItems = cartItems.map((item) => ({
+        productId: item.productId,
+        inventoryDocId: item.inventoryDocId || null,
         name: item.name,
         quantity: item.quantity,
         price: item.price,
+        unitCost: item.cost || 0,
         subtotal: item.price * item.quantity,
       }));
 
-      // Crear la orden - incluir eventId si hay evento activo
       const orderData = {
         orderNumber,
         items: orderItems,
@@ -419,53 +415,44 @@ const SalesForm = ({ userId, products, onClose, onSaleComplete, app, appId, sess
         notes: notes.trim(),
         sellerId: userId,
         sessionId: sessionId || null,
-        eventId: eventId || null, // Guardar eventId en la orden
+        eventId: eventId || null,
         status: "completed",
         createdAt: Timestamp.now(),
-        // Agregar info de pago en efectivo si aplica
         ...(paymentMethod === "efectivo" && cashData && {
           cashReceived: cashData.cashReceived,
           changeGiven: cashData.change,
         }),
       };
 
-      const orderRef = doc(collection(db, ordersPath));
+      const orderRef = doc(collection(db, ordersPath(appId)));
       batch.set(orderRef, orderData);
 
-      // Actualizar stock - si hay evento, usar inventario del evento; si no, usar maestro
-      if (eventId) {
-        // Actualizar inventario del evento
-        for (const item of Object.values(cart)) {
-          const eventInventoryPath = `artifacts/${appId}/public/data/events/${eventId}/eventInventories`;
-          const eventInventoryQuery = query(
-            collection(db, eventInventoryPath),
-            where("productId", "==", item.id),
-            limit(1)
-          );
-          // We'll do this after getting the snapshot - for now just update in batch logic
-          // Actually, we need to do this differently - get the doc first
+      // Stock con increment() en el mismo batch (sin leer-y-escribir)
+      cartItems.forEach((item) => {
+        if (eventId && item.inventoryDocId) {
+          // Producto del inventario del evento
+          batch.update(doc(db, eventInventoryPath(appId, eventId), item.inventoryDocId), {
+            stock: increment(-item.quantity),
+            sold: increment(item.quantity),
+          });
+        } else {
+          // Venta desde bodega
+          batch.update(doc(db, productsPath(appId), item.productId), {
+            stock: increment(-item.quantity),
+          });
+          addMovement(batch, db, appId, userId, {
+            productId: item.productId,
+            productName: item.name,
+            type: "venta_bodega",
+            quantity: -item.quantity,
+            location: "bodega",
+            eventId: eventId || undefined,
+            unitCost: item.cost || 0,
+          });
         }
-        
-        // Por ahora, actualizar directamente el inventario del evento
-        // (Esto requiere una aproximación diferente - usaremos updateDoc fuera del batch)
-      }
-
-      // Actualizar stock de productos (maestro) - solo si no hay evento activo
-      if (!eventId) {
-        for (const item of Object.values(cart)) {
-          const productRef = doc(db, productsPath, item.id);
-          batch.update(productRef, { stock: item.stock - item.quantity });
-        }
-      }
+      });
 
       await batch.commit();
-
-      // Si hay evento activo, actualizar inventario del evento fuera del batch
-      if (eventId && updateEventStock) {
-        for (const item of Object.values(cart)) {
-          await updateEventStock(item.id, item.quantity);
-        }
-      }
 
       showToast("¡Venta registrada con éxito!");
       onSaleComplete({ id: orderRef.id, ...orderData });
@@ -698,8 +685,8 @@ const SalesForm = ({ userId, products, onClose, onSaleComplete, app, appId, sess
 // Página principal de ventas
 export const SalesPage = ({ app, appId }) => {
   const { user } = useAuth();
-  const { currentSession, isSessionOpen } = useCashSession();
-  const { currentEvent, eventInventory, isEventActive, updateEventStock, getAvailableProducts } = useEvent();
+  const { currentSession } = useCashSession();
+  const { currentEvent, eventInventory, isEventActive } = useEvent();
   const db = getFirestore(app);
 
   const [masterProducts, setMasterProducts] = useState([]);
@@ -745,10 +732,12 @@ export const SalesPage = ({ app, appId }) => {
   const availableProducts = useMemo(() => {
     // Si hay evento activo y tiene inventario, usar inventario del evento
     if (isEventActive && eventInventory.length > 0) {
-      return eventInventory.filter(p => p.stock > 0);
+      return eventInventory.filter((p) => p.stock > 0);
     }
-    // De lo contrario, usar inventario maestro
-    return masterProducts.filter(p => p.stock > 0);
+    // De lo contrario, usar bodega
+    return masterProducts
+      .filter((p) => p.stock > 0)
+      .map((p) => ({ ...p, productId: p.id, inventoryDocId: null }));
   }, [isEventActive, eventInventory, masterProducts]);
 
   // Filtrar órdenes de hoy
@@ -834,13 +823,11 @@ export const SalesPage = ({ app, appId }) => {
           <SalesForm
             userId={user?.uid}
             products={availableProducts}
-            onClose={handleCloseSaleModal}
             onSaleComplete={handleSaleComplete}
             app={app}
             appId={appId}
             sessionId={currentSession?.id}
             eventId={currentEvent?.id || null}
-            updateEventStock={updateEventStock}
           />
         )}
       </Modal>

@@ -54,6 +54,7 @@ export const EventCreateModal = ({ isOpen, onClose, onCreate, getMasterProducts 
           price: masterProducts.find(p => p.id === productId)?.price,
           stock: masterProducts.find(p => p.id === productId)?.stock,
           initialStock: initialStock || 0,
+          cost: masterProducts.find(p => p.id === productId)?.cost || 0,
           category: masterProducts.find(p => p.id === productId)?.category,
           imageUrl: masterProducts.find(p => p.id === productId)?.imageUrl,
         },
