@@ -1,3 +1,5 @@
+import { formatMoney } from "./finance";
+
 const BILLS = [1000, 2000, 5000, 10000, 20000, 50000];
 
 // Montos rápidos para el modal de efectivo: "Exacto" + los billetes que cubren el total.
@@ -118,4 +120,72 @@ export const diffTone = (diff) => {
   if (diff === 0) return { key: "ok", label: "Cuadra", text: "text-green-700", bg: "bg-green-50", border: "border-green-300" };
   if (diff > 0) return { key: "over", label: "Sobra", text: "text-amber-700", bg: "bg-amber-50", border: "border-amber-300" };
   return { key: "short", label: "Falta", text: "text-red-700", bg: "bg-red-50", border: "border-red-300" };
+};
+
+// ---------------------------------------------------------------------------
+// Resumen de una sesión cerrada (nueva o antigua) y texto para WhatsApp
+// ---------------------------------------------------------------------------
+
+// Normaliza una sesión cerrada. Las antiguas guardaban actualCash/expectedCash/difference
+// numérico y finalTotals; las nuevas, count/expected/difference/totals.
+export const sessionView = (s) => {
+  const legacy = !s?.totals && s?.finalTotals;
+  const totals = legacy
+    ? {
+        efectivo: n(s.finalTotals.efectivo),
+        tarjeta: n(s.finalTotals.tarjeta),
+        transferencia: n(s.finalTotals.transferencia),
+        ventas: n(s.finalTotals.totalSales),
+        gastos: n(s.finalTotals.totalExpenses),
+        retiros: 0,
+        ingresos: 0,
+      }
+    : { efectivo: 0, tarjeta: 0, transferencia: 0, ventas: 0, gastos: 0, retiros: 0, ingresos: 0, ...(s?.totals || {}) };
+  const declared = s?.machines?.declared;
+  return {
+    totals,
+    initialCash: n(s?.initialCash),
+    expectedCash: s?.expected?.cash ?? (legacy ? n(s?.expectedCash) : expectedCash(s?.initialCash, totals)),
+    countedCash: s?.count?.cash ?? (s?.actualCash !== undefined ? n(s.actualCash) : null),
+    diffCash: sessionCashDiff(s),
+    hasMachines: declared !== null && declared !== undefined,
+    declaredMachines: declared ?? null,
+    registeredMachines: s?.machines?.registered ?? totals.tarjeta,
+    diffCard: typeof s?.difference?.card === "number" ? s.difference.card : null,
+  };
+};
+
+const signed = (v) => `${v > 0 ? "+" : ""}${formatMoney(v)}`;
+
+// Texto del cierre para pegar en WhatsApp. `when` = fecha ya formateada.
+export const sessionSummaryText = (s, { when = "" } = {}) => {
+  const v = sessionView(s);
+  const t = v.totals;
+  const lines = [`🧾 CIERRE DE CAJA ${s?.cajaLetter || ""}`.trim()];
+  lines.push(`Evento: ${s?.eventName || "Sin evento"}`);
+  if (when) lines.push(`Fecha: ${when}`);
+  lines.push(
+    "",
+    `Fondo inicial: ${formatMoney(v.initialCash)}`,
+    `Ventas: ${formatMoney(t.ventas)}`,
+    `  Efectivo: ${formatMoney(t.efectivo)}`,
+    `  Tarjeta: ${formatMoney(t.tarjeta)}`,
+    `  Transferencia: ${formatMoney(t.transferencia)}`,
+    `Gastos: ${formatMoney(t.gastos)}`,
+    `Retiros: ${formatMoney(t.retiros)}`
+  );
+  if (t.ingresos > 0) lines.push(`Ingresos: ${formatMoney(t.ingresos)}`);
+  lines.push("", `Efectivo esperado: ${formatMoney(v.expectedCash)}`);
+  if (v.countedCash !== null) lines.push(`Efectivo contado: ${formatMoney(v.countedCash)}`);
+  if (v.diffCash !== null) lines.push(`Diferencia efectivo: ${signed(v.diffCash)} (${diffTone(v.diffCash).label})`);
+  if (v.hasMachines) {
+    lines.push(
+      "",
+      `Máquinas declarado: ${formatMoney(v.declaredMachines)}`,
+      `Máquinas registrado: ${formatMoney(v.registeredMachines)}`
+    );
+    if (v.diffCard !== null) lines.push(`Diferencia máquinas: ${signed(v.diffCard)} (${diffTone(v.diffCard).label})`);
+  }
+  if (s?.notes) lines.push("", `Notas: ${s.notes}`);
+  return lines.join("\n");
 };

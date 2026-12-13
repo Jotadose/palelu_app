@@ -11,6 +11,8 @@ import {
   sessionCashDiff,
   sessionSales,
   diffTone,
+  sessionView,
+  sessionSummaryText,
 } from "./cashMath";
 
 describe("quickCashAmounts", () => {
@@ -115,5 +117,48 @@ describe("arqueo de caja", () => {
     expect(diffTone(5).key).toBe("over");
     expect(diffTone(-5).key).toBe("short");
     expect(diffTone(null).key).toBe("none");
+  });
+});
+
+describe("resumen de cierre", () => {
+  const totals = { efectivo: 385000, tarjeta: 100000, transferencia: 20000, ventas: 505000, gastos: 10000, retiros: 200000, ingresos: 0 };
+  const session = {
+    cajaLetter: "B",
+    eventName: "Colo-Colo vs U. Católica",
+    status: "closed",
+    initialCash: 50000,
+    totals,
+    expected: { cash: 225000, card: 100000, transfer: 20000 },
+    count: { mode: "total", cash: 224000 },
+    machines: { declared: 100000, registered: 100000 },
+    difference: { cash: -1000, card: 0 },
+    notes: "todo ok",
+  };
+  it("texto de WhatsApp con las cifras clave", () => {
+    const text = sessionSummaryText(session, { when: "12-12-2026" });
+    expect(text).toContain("CIERRE DE CAJA B");
+    expect(text).toContain("Evento: Colo-Colo vs U. Católica");
+    expect(text).toContain("Fondo inicial: $50.000");
+    expect(text).toContain("Retiros: $200.000");
+    expect(text).toContain("Efectivo contado: $224.000");
+    expect(text).toContain("Diferencia efectivo: -$1.000 (Falta)");
+    expect(text).toContain("Diferencia máquinas: $0 (Cuadra)");
+    expect(text).toContain("Notas: todo ok");
+  });
+  it("sessionView lee sesiones antiguas", () => {
+    const v = sessionView({
+      status: "closed",
+      initialCash: 1000,
+      actualCash: 5000,
+      expectedCash: 5500,
+      difference: -500,
+      finalTotals: { efectivo: 5000, tarjeta: 0, transferencia: 0, totalSales: 5000, totalExpenses: 500 },
+    });
+    expect(v.totals.ventas).toBe(5000);
+    expect(v.totals.gastos).toBe(500);
+    expect(v.countedCash).toBe(5000);
+    expect(v.expectedCash).toBe(5500);
+    expect(v.diffCash).toBe(-500);
+    expect(v.hasMachines).toBe(false);
   });
 });

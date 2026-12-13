@@ -26,6 +26,7 @@ export const CajaPage = ({ app, appId }) => {
   const confirmClose = (payload, target) => {
     const closed = closeSession(payload, target);
     showToast(closed.cajaLetter ? `Caja ${closed.cajaLetter} cerrada` : "Caja cerrada");
+    return closed;
   };
 
   if (isLoading) {

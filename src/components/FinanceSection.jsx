@@ -4,28 +4,7 @@ import { FinanceFields, FinanceResult } from "./FinanceForm";
 import { FinanceSettingsPanel } from "./FinanceSettingsPanel";
 import { useToast } from "../contexts/ToastContext";
 import { financeReport, financeText, longDate } from "../lib/finance";
-
-const copyText = async (text) => {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Fallback para navegadores sin Clipboard API (o sin https)
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(ta);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-};
+import { copyText } from "../lib/clipboard";
 
 // Sección "Informe financiero". Se usa en el informe del evento y en el informe manual.
 // - initialInput / fromSales: valores de partida (todo editable).
