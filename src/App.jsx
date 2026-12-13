@@ -15,9 +15,8 @@ import { CashSessionProvider } from "./contexts/CashSessionContext";
 import { EventProvider, useEvent } from "./contexts/EventContext";
 
 import { LoginPage } from "./pages/LoginPage";
-import { SalesPage } from "./pages/SalesPage";
+import { CajaPage } from "./pages/CajaPage";
 import { InventoryPage } from "./pages/InventoryPage";
-import { CashRegisterPage } from "./pages/CashRegisterPage";
 import { EventsPage } from "./pages/EventsPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { ReportsPage } from "./pages/ReportsPage";
@@ -29,7 +28,6 @@ import { useDeviceSettings } from "./hooks/useDeviceSettings";
 import { DeliveryPage } from "./pages/DeliveryPage";
 
 import {
-  ShoppingCartIcon,
   PackageIcon,
   LogOutIcon,
   CashRegisterIcon,
@@ -89,7 +87,7 @@ const DesktopNavButton = ({ active, onClick, children, icon: Icon, disabled = fa
 
 // Wrapper que contiene los providers
 const AppWithProviders = ({ user, onLogout }) => {
-  const [page, setPage] = useState("sales");
+  const [page, setPage] = useState("caja");
 
   return (
     <EventProvider app={app} appId={appId} userId={user?.uid}>
@@ -104,8 +102,8 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
   const [showSettings, setShowSettings] = useState(false);
   const { settings } = useDeviceSettings();
   const showDelivery = settings.showDeliveryQueue;
-  // Si se apaga la cola estando en esa pantalla, se vuelve a Venta
-  if (page === "delivery" && !showDelivery) page = "sales";
+  // Si se apaga la cola estando en esa pantalla, se vuelve a Caja
+  if (page === "delivery" && !showDelivery) page = "caja";
 
   return (
     <CashSessionProvider app={app} appId={appId} userId={user?.uid}>
@@ -149,12 +147,11 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
         <main className="max-w-7xl mx-auto px-3 py-4 pb-24">
           <div className="hidden sm:block bg-white rounded-lg shadow p-4 mb-6">
             <nav className="flex space-x-2">
-              <DesktopNavButton active={page === "sales"} onClick={() => setPage("sales")} icon={ShoppingCartIcon}>Venta</DesktopNavButton>
+              <DesktopNavButton active={page === "caja"} onClick={() => setPage("caja")} icon={CashRegisterIcon}>Caja</DesktopNavButton>
               <DesktopNavButton active={page === "inventory"} onClick={() => setPage("inventory")} icon={PackageIcon}>Bodega</DesktopNavButton>
               <DesktopNavButton active={page === "events"} onClick={() => setPage("events")} icon={CalendarIcon}>Eventos</DesktopNavButton>
               <DesktopNavButton active={page === "purchases"} onClick={() => setPage("purchases")} icon={ReceiptIcon}>Compras</DesktopNavButton>
               <DesktopNavButton active={page === "reports"} onClick={() => setPage("reports")} icon={ChartIcon}>Reportes</DesktopNavButton>
-              <DesktopNavButton active={page === "cash"} onClick={() => setPage("cash")} icon={CashRegisterIcon}>Caja</DesktopNavButton>
               {showDelivery && (
                 <DesktopNavButton active={page === "delivery"} onClick={() => setPage("delivery")} icon={CheckCircleIcon}>Entregas</DesktopNavButton>
               )}
@@ -162,23 +159,21 @@ const AppContent = ({ user, onLogout, page, setPage }) => {
           </div>
 
           <div>
-            {page === "sales" && <SalesPage app={app} appId={appId} />}
+            {page === "caja" && <CajaPage app={app} appId={appId} />}
             {page === "inventory" && <InventoryPage app={app} appId={appId} />}
             {page === "events" && <EventsPage onNavigate={setPage} app={app} appId={appId} />}
             {page === "purchases" && <PurchasesPage app={app} appId={appId} />}
             {page === "reports" && <ReportsPage app={app} appId={appId} />}
-            {page === "cash" && <CashRegisterPage app={app} appId={appId} />}
             {page === "delivery" && <DeliveryPage app={app} appId={appId} />}
           </div>
         </main>
 
         <nav className="no-print sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50">
           <div className="flex">
-            <BottomNavButton active={page === "sales"} onClick={() => setPage("sales")} icon={ShoppingCartIcon} label="Venta" />
+            <BottomNavButton active={page === "caja"} onClick={() => setPage("caja")} icon={CashRegisterIcon} label="Caja" />
             <BottomNavButton active={page === "inventory"} onClick={() => setPage("inventory")} icon={PackageIcon} label="Bodega" />
             <BottomNavButton active={page === "events"} onClick={() => setPage("events")} icon={CalendarIcon} label="Eventos" />
             <BottomNavButton active={page === "purchases"} onClick={() => setPage("purchases")} icon={ReceiptIcon} label="Compras" />
-            <BottomNavButton active={page === "cash"} onClick={() => setPage("cash")} icon={CashRegisterIcon} label="Caja" />
             {showDelivery && (
               <BottomNavButton active={page === "delivery"} onClick={() => setPage("delivery")} icon={CheckCircleIcon} label="Entregas" />
             )}
