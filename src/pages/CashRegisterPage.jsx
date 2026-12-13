@@ -1,18 +1,6 @@
-import React, { useState, useEffect, useMemo } from "react";
-import {
-  getFirestore,
-  collection,
-  query,
-  where,
-  orderBy,
-  onSnapshot,
-  addDoc,
-  updateDoc,
-  doc,
-  Timestamp,
-} from "firebase/firestore";
+import React, { useState } from "react";
 import { useToast } from "../contexts/ToastContext";
-import { useAuth } from "../contexts/AuthContext";
+import { useCashSession } from "../contexts/CashSessionContext";
 import { Modal, StatCard, Button, Card, CardHeader, CardContent } from "../components/UI";
 import {
   CashRegisterIcon,
@@ -374,186 +362,39 @@ const ExpenseModal = ({ isOpen, onClose, onAddExpense }) => {
   );
 };
 
-// Página principal de Caja
-export const CashRegisterPage = ({ app, appId }) => {
-  const { user } = useAuth();
+// Página principal de Caja (transitoria: se reemplaza por CajaPage)
+export const CashRegisterPage = () => {
   const { showToast } = useToast();
-  const db = getFirestore(app);
-
-  const [currentSession, setCurrentSession] = useState(null);
-  const [todayOrders, setTodayOrders] = useState([]);
-  const [cashMovements, setCashMovements] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const { currentSession, isLoading, sessionOrders, sessionMovements, totals: t, expectedCash, openSession, addMovement, closeSession } =
+    useCashSession();
+  const todayOrders = sessionOrders;
+  const cashMovements = sessionMovements;
+  const totals = {
+    efectivo: t.efectivo,
+    transferencia: t.transferencia,
+    tarjeta: t.tarjeta,
+    totalSales: t.ventas,
+    totalExpenses: t.gastos,
+    expectedCash,
+  };
 
   const [isOpenModalOpen, setIsOpenModalOpen] = useState(false);
   const [isCloseModalOpen, setIsCloseModalOpen] = useState(false);
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
 
-  const sessionsPath = `artifacts/${appId}/public/data/cash_sessions`;
-  const ordersPath = `artifacts/${appId}/public/data/orders`;
-  const movementsPath = `artifacts/${appId}/public/data/cash_movements`;
-
-  // Cargar sesión activa
-  useEffect(() => {
-    const q = query(
-      collection(db, sessionsPath),
-      where("status", "==", "open"),
-      orderBy("openedAt", "desc")
-    );
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      if (!snapshot.empty) {
-        const sessionDoc = snapshot.docs[0];
-        setCurrentSession({ id: sessionDoc.id, ...sessionDoc.data() });
-      } else {
-        setCurrentSession(null);
-      }
-      setIsLoading(false);
-    });
-
-    return () => unsubscribe();
-  }, [db, sessionsPath]);
-
-  // Cargar órdenes de la sesión actual
-  useEffect(() => {
-    if (!currentSession) {
-      setTodayOrders([]);
-      return;
-    }
-
-    const q = query(
-      collection(db, ordersPath),
-      where("sessionId", "==", currentSession.id),
-      orderBy("createdAt", "desc")
-    );
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const orders = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setTodayOrders(orders);
-    });
-
-    return () => unsubscribe();
-  }, [db, ordersPath, currentSession]);
-
-  // Cargar movimientos de caja
-  useEffect(() => {
-    if (!currentSession) {
-      setCashMovements([]);
-      return;
-    }
-
-    const q = query(
-      collection(db, movementsPath),
-      where("sessionId", "==", currentSession.id),
-      orderBy("createdAt", "desc")
-    );
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const movements = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setCashMovements(movements);
-    });
-
-    return () => unsubscribe();
-  }, [db, movementsPath, currentSession]);
-
-  // Calcular totales
-  const totals = useMemo(() => {
-    const salesByPayment = todayOrders.reduce(
-      (acc, order) => {
-        const method = order.paymentMethod || "efectivo";
-        acc[method] = (acc[method] || 0) + (order.total || 0);
-        acc.totalSales += order.total || 0;
-        return acc;
-      },
-      { efectivo: 0, transferencia: 0, tarjeta: 0, totalSales: 0 }
-    );
-
-    const totalExpenses = cashMovements
-      .filter((m) => m.type === "expense")
-      .reduce((sum, m) => sum + m.amount, 0);
-
-    const expectedCash = currentSession
-      ? currentSession.initialCash + salesByPayment.efectivo - totalExpenses
-      : 0;
-
-    return {
-      ...salesByPayment,
-      totalExpenses,
-      expectedCash,
-    };
-  }, [todayOrders, cashMovements, currentSession]);
-
-  // Abrir caja
   const handleOpenCash = async (initialCash) => {
-    try {
-      await addDoc(collection(db, sessionsPath), {
-        openedAt: Timestamp.now(),
-        openedBy: user?.email || "unknown",
-        openedByUid: user?.uid,
-        initialCash,
-        status: "open",
-      });
-      showToast("¡Caja abierta exitosamente!");
-    } catch (error) {
-      console.error("Error abriendo caja:", error);
-      showToast("Error al abrir la caja", "error");
-      throw error;
-    }
+    openSession(initialCash);
+    showToast("¡Caja abierta exitosamente!");
   };
 
-  // Cerrar caja
   const handleCloseCash = async (actualCash, notes) => {
-    if (!currentSession) return;
-
-    try {
-      const difference = actualCash - totals.expectedCash;
-
-      await updateDoc(doc(db, sessionsPath, currentSession.id), {
-        status: "closed",
-        closedAt: Timestamp.now(),
-        closedBy: user?.email || "unknown",
-        closedByUid: user?.uid,
-        actualCash,
-        expectedCash: totals.expectedCash,
-        difference,
-        notes,
-        finalTotals: totals,
-      });
-      showToast("¡Caja cerrada exitosamente!");
-    } catch (error) {
-      console.error("Error cerrando caja:", error);
-      showToast("Error al cerrar la caja", "error");
-      throw error;
-    }
+    closeSession({ count: { mode: "total", cash: actualCash }, notes });
+    showToast("¡Caja cerrada exitosamente!");
   };
 
-  // Registrar gasto
   const handleAddExpense = async (amount, description, category) => {
-    if (!currentSession) return;
-
-    try {
-      await addDoc(collection(db, movementsPath), {
-        sessionId: currentSession.id,
-        type: "expense",
-        amount,
-        description,
-        category,
-        addedBy: user?.email || "unknown",
-        addedByUid: user?.uid,
-        createdAt: Timestamp.now(),
-      });
-      showToast("Gasto registrado");
-    } catch (error) {
-      console.error("Error registrando gasto:", error);
-      showToast("Error al registrar el gasto", "error");
-      throw error;
-    }
+    addMovement("expense", amount, description, category);
+    showToast("Gasto registrado");
   };
 
   if (isLoading) {

@@ -1,16 +1,23 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from "react";
 import {
   getFirestore,
   collection,
   query,
   where,
-  limit,
   onSnapshot,
-  addDoc,
+  getDocs,
+  setDoc,
   updateDoc,
   doc,
   Timestamp,
 } from "firebase/firestore";
+import { useAuth } from "./AuthContext";
+import { useEvent } from "./EventContext";
+import { useToast } from "./ToastContext";
+import { useDeviceSettings } from "../hooks/useDeviceSettings";
+import { clean, dataPath } from "../lib/stockOps";
+import { getDeviceId, loadLastInitialCash, saveLastInitialCash } from "../lib/deviceId";
+import { sessionTotals, expectedCash as calcExpectedCash, sessionClosing } from "../lib/cashMath";
 
 const CashSessionContext = createContext();
 
@@ -22,241 +29,228 @@ export const useCashSession = () => {
   return context;
 };
 
+const toMillis = (ts) => ts?.toDate?.().getTime() || 0;
+// Sin orderBy en las consultas (evita índices): se ordena en el cliente, lo más nuevo primero.
+// Un documento recién escrito sin conexión aún no tiene hora de servidor: va primero.
+const sortKey = (ts) => toMillis(ts) || Number.MAX_SAFE_INTEGER;
+const newestFirst = (a, b) => sortKey(b.createdAt) - sortKey(a.createdAt);
+
+const NO_ORDERS = [];
+
+// Una sesión de caja por dispositivo, ligada al evento abierto al momento de abrirla.
+// Todas las escrituras son "dispara y sigue": quedan en la caché local y suben solas
+// cuando vuelve la conexión (no se espera al servidor).
 export const CashSessionProvider = ({ children, app, appId, userId }) => {
-  const [currentSession, setCurrentSession] = useState(null);
+  const { user } = useAuth();
+  const { currentEvent } = useEvent();
+  const { showToast } = useToast();
+  const { settings } = useDeviceSettings();
+
+  const [openSessions, setOpenSessions] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [todayOrders, setTodayOrders] = useState([]);
-  const [cashMovements, setCashMovements] = useState([]);
+  const [sessionOrders, setSessionOrders] = useState(NO_ORDERS);
+  const [sessionMovements, setSessionMovements] = useState(NO_ORDERS);
+  const [lastInitialCash, setLastInitialCash] = useState(() => loadLastInitialCash());
+  const opening = useRef(false);
 
-  const db = getFirestore(app);
-  const sessionsPath = `artifacts/${appId}/public/data/cash_sessions`;
-  const ordersPath = `artifacts/${appId}/public/data/orders`;
-  const movementsPath = `artifacts/${appId}/public/data/cash_movements`;
+  const db = useMemo(() => getFirestore(app), [app]);
+  const deviceId = useMemo(() => getDeviceId(), []);
+  const base = dataPath(appId);
+  const sessionsPath = `${base}/cash_sessions`;
+  const ordersPath = `${base}/orders`;
+  const movementsPath = `${base}/cash_movements`;
+  const who = user?.email || "unknown";
 
-  // Escuchar la sesión activa del día
+  // Sesiones abiertas (una sola consulta de un campo: sin índice). De ahí salen la de
+  // este dispositivo y, aparte, la "antigua" global (sin deviceId) para ofrecer cerrarla.
   useEffect(() => {
     if (!userId) return;
-
-    // Query simplificada - solo filtra por status "open"
-    // No necesita índice compuesto ya que solo usa un campo
-    const q = query(
-      collection(db, sessionsPath),
-      where("status", "==", "open"),
-      limit(1)
-    );
-
+    const q = query(collection(db, sessionsPath), where("status", "==", "open"));
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        if (!snapshot.empty) {
-          const sessionDoc = snapshot.docs[0];
-          setCurrentSession({ id: sessionDoc.id, ...sessionDoc.data() });
-        } else {
-          setCurrentSession(null);
-        }
+        setOpenSessions(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
         setIsLoading(false);
       },
       (error) => {
-        console.error("Error escuchando sesión de caja:", error);
-        setCurrentSession(null);
+        console.error("Error escuchando sesiones de caja:", error);
+        setOpenSessions([]);
         setIsLoading(false);
       }
     );
-
     return () => unsubscribe();
   }, [db, sessionsPath, userId]);
 
-  // Escuchar órdenes de la sesión actual
+  const currentSession = useMemo(
+    () =>
+      openSessions
+        .filter((s) => s.deviceId === deviceId)
+        .sort((a, b) => sortKey(b.openedAt) - sortKey(a.openedAt))[0] || null,
+    [openSessions, deviceId]
+  );
+  const legacyOpenSession = useMemo(() => openSessions.find((s) => !s.deviceId) || null, [openSessions]);
+  const sessionId = currentSession?.id || null;
+
+  // Ventas y movimientos de la sesión de este dispositivo
   useEffect(() => {
-    if (!currentSession) {
-      setTodayOrders([]);
+    if (!userId || !sessionId) {
+      setSessionOrders(NO_ORDERS);
       return;
     }
-
-    // Query sin orderBy para evitar índice compuesto
-    // Ordenamos en el cliente
-    const q = query(
-      collection(db, ordersPath),
-      where("sessionId", "==", currentSession.id)
-    );
-
+    const q = query(collection(db, ordersPath), where("sessionId", "==", sessionId));
     const unsubscribe = onSnapshot(
       q,
-      (snapshot) => {
-        const orders = snapshot.docs
-          .map((doc) => ({
-            id: doc.id,
-            ...doc.data(),
-          }))
-          .sort((a, b) => {
-            // Ordenar por createdAt descendente en el cliente
-            const dateA = a.createdAt?.toDate?.() || new Date(0);
-            const dateB = b.createdAt?.toDate?.() || new Date(0);
-            return dateB - dateA;
-          });
-        setTodayOrders(orders);
-      },
+      (snapshot) => setSessionOrders(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })).sort(newestFirst)),
       (error) => {
-        console.error("Error escuchando órdenes:", error);
-        setTodayOrders([]);
+        console.error("Error escuchando ventas de la caja:", error);
+        setSessionOrders(NO_ORDERS);
       }
     );
-
     return () => unsubscribe();
-  }, [db, ordersPath, currentSession]);
+  }, [db, ordersPath, userId, sessionId]);
 
-  // Escuchar movimientos de caja de la sesión actual
   useEffect(() => {
-    if (!currentSession) {
-      setCashMovements([]);
+    if (!userId || !sessionId) {
+      setSessionMovements(NO_ORDERS);
       return;
     }
-
-    // Query sin orderBy para evitar índice compuesto
-    // Ordenamos en el cliente
-    const q = query(
-      collection(db, movementsPath),
-      where("sessionId", "==", currentSession.id)
-    );
-
+    const q = query(collection(db, movementsPath), where("sessionId", "==", sessionId));
     const unsubscribe = onSnapshot(
       q,
-      (snapshot) => {
-        const movements = snapshot.docs
-          .map((doc) => ({
-            id: doc.id,
-            ...doc.data(),
-          }))
-          .sort((a, b) => {
-            // Ordenar por createdAt descendente en el cliente
-            const dateA = a.createdAt?.toDate?.() || new Date(0);
-            const dateB = b.createdAt?.toDate?.() || new Date(0);
-            return dateB - dateA;
-          });
-        setCashMovements(movements);
-      },
+      (snapshot) => setSessionMovements(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })).sort(newestFirst)),
       (error) => {
-        console.error("Error escuchando movimientos:", error);
-        setCashMovements([]);
+        console.error("Error escuchando movimientos de la caja:", error);
+        setSessionMovements(NO_ORDERS);
       }
     );
-
     return () => unsubscribe();
-  }, [db, movementsPath, currentSession]);
+  }, [db, movementsPath, userId, sessionId]);
 
-  // Abrir caja
-  const openCashSession = async (initialCash, openedBy) => {
-    try {
-      const sessionData = {
-        openedAt: Timestamp.now(),
-        openedBy,
-        initialCash: parseFloat(initialCash),
-        status: "open",
-        totals: {
-          efectivo: 0,
-          transferencia: 0,
-          tarjeta: 0,
-        },
-        totalSales: 0,
-        totalExpenses: 0,
-      };
+  const totals = useMemo(() => sessionTotals(sessionOrders, sessionMovements), [sessionOrders, sessionMovements]);
+  const expectedCash = useMemo(
+    () => (currentSession ? calcExpectedCash(currentSession.initialCash, totals) : 0),
+    [currentSession, totals]
+  );
 
-      const docRef = await addDoc(collection(db, sessionsPath), sessionData);
-      return { id: docRef.id, ...sessionData };
-    } catch (error) {
-      console.error("Error abriendo caja:", error);
-      throw error;
-    }
+  const fireAndForget = (promise, message) =>
+    promise.catch((error) => {
+      console.error(message, error);
+      showToast(`${message} Revisa tus permisos o conexión.`, "error");
+    });
+
+  // Abre la caja de este dispositivo (id generado en el cliente, sin esperar al servidor).
+  const openSession = (initialCash) => {
+    if (currentSession || opening.current) return null;
+    opening.current = true;
+    const ref = doc(collection(db, sessionsPath));
+    const data = clean({
+      deviceId,
+      cajaLetter: settings.cajaLetter,
+      eventId: currentEvent?.id || null,
+      eventName: currentEvent?.name || null,
+      openedAt: Timestamp.now(),
+      openedBy: who,
+      openedByUid: userId || null,
+      initialCash: Math.max(0, Math.round(Number(initialCash) || 0)),
+      status: "open",
+    });
+    fireAndForget(setDoc(ref, data), "No se pudo sincronizar la apertura de caja.");
+    saveLastInitialCash(data.initialCash);
+    setLastInitialCash(data.initialCash);
+    // Libera el seguro cuando la sesión ya aparece en el listener (o al rato, por si falla)
+    setTimeout(() => {
+      opening.current = false;
+    }, 3000);
+    return { id: ref.id, ...data };
   };
 
-  // Cerrar caja
-  const closeCashSession = async (closedBy, actualCash, notes = "") => {
-    if (!currentSession) throw new Error("No hay sesión activa");
-
-    try {
-      // Calcular totales
-      const totals = calculateTotals();
-      const expectedCash = currentSession.initialCash + totals.efectivo - totals.totalExpenses;
-      const difference = parseFloat(actualCash) - expectedCash;
-
-      await updateDoc(doc(db, sessionsPath, currentSession.id), {
-        status: "closed",
-        closedAt: Timestamp.now(),
-        closedBy,
-        actualCash: parseFloat(actualCash),
-        expectedCash,
-        difference,
-        notes,
-        finalTotals: totals,
-      });
-
-      return { success: true, difference };
-    } catch (error) {
-      console.error("Error cerrando caja:", error);
-      throw error;
-    }
+  // Gasto, retiro (efectivo a resguardo) o ingreso de efectivo.
+  const addMovement = (type, amount, description, category) => {
+    if (!currentSession) return null;
+    const ref = doc(collection(db, movementsPath));
+    const data = clean({
+      sessionId: currentSession.id,
+      eventId: currentSession.eventId || null,
+      cajaLetter: currentSession.cajaLetter || settings.cajaLetter,
+      type,
+      amount: Math.round(Number(amount) || 0),
+      description: description || "",
+      category: category || "",
+      addedBy: who,
+      addedByUid: userId || null,
+      createdAt: Timestamp.now(),
+    });
+    fireAndForget(setDoc(ref, data), "No se pudo sincronizar un movimiento de caja.");
+    return { id: ref.id, ...data };
   };
 
-  // Registrar gasto/egreso
-  const addExpense = async (amount, description, category, addedBy) => {
-    if (!currentSession) throw new Error("No hay sesión activa");
-
-    try {
-      await addDoc(collection(db, movementsPath), {
-        sessionId: currentSession.id,
-        type: "expense",
-        amount: parseFloat(amount),
-        description,
-        category,
-        addedBy,
-        createdAt: Timestamp.now(),
-      });
-    } catch (error) {
-      console.error("Error registrando gasto:", error);
-      throw error;
-    }
-  };
-
-  // Calcular totales
-  const calculateTotals = () => {
-    const salesByPayment = todayOrders.reduce(
-      (acc, order) => {
-        const method = order.paymentMethod || "efectivo";
-        acc[method] = (acc[method] || 0) + order.total;
-        acc.totalSales += order.total;
-        return acc;
-      },
-      { efectivo: 0, transferencia: 0, tarjeta: 0, totalSales: 0 }
-    );
-
-    const totalExpenses = cashMovements
-      .filter((m) => m.type === "expense")
-      .reduce((sum, m) => sum + m.amount, 0);
-
+  // Ventas y movimientos de una sesión cualquiera (p. ej. una caja antigua que se va a cerrar).
+  const fetchSessionData = async (session) => {
+    const [o, m] = await Promise.all([
+      getDocs(query(collection(db, ordersPath), where("sessionId", "==", session.id))),
+      getDocs(query(collection(db, movementsPath), where("sessionId", "==", session.id))),
+    ]);
     return {
-      ...salesByPayment,
-      totalExpenses,
-      netCash: currentSession
-        ? currentSession.initialCash + salesByPayment.efectivo - totalExpenses
-        : 0,
+      orders: o.docs.map((d) => ({ id: d.id, ...d.data() })),
+      movements: m.docs.map((d) => ({ id: d.id, ...d.data() })),
     };
   };
 
-  const value = {
-    currentSession,
-    isLoading,
-    todayOrders,
-    cashMovements,
-    isSessionOpen: !!currentSession,
-    openCashSession,
-    closeCashSession,
-    addExpense,
-    calculateTotals,
+  // Cierra la caja. Por defecto la de este dispositivo; para una caja antigua se pasa
+  // { session, orders, movements }. count = { mode, denominations?, cash }.
+  // Devuelve de inmediato la sesión cerrada (como quedará) sin esperar al servidor.
+  const closeSession = ({ count, declaredMachines = null, notes = "" }, target) => {
+    const session = target?.session || currentSession;
+    if (!session) throw new Error("No hay caja abierta");
+    const sTotals = target ? sessionTotals(target.orders, target.movements) : totals;
+    const cash = Math.max(0, Math.round(Number(count?.cash) || 0));
+    const closing = sessionClosing({
+      initialCash: session.initialCash,
+      totals: sTotals,
+      countedCash: cash,
+      declaredMachines,
+    });
+    const hasDeclared = declaredMachines !== null && declaredMachines !== undefined;
+    const patch = clean({
+      status: "closed",
+      closedAt: Timestamp.now(),
+      closedBy: who,
+      closedByUid: userId || null,
+      count: clean({
+        mode: count?.mode === "billetes" ? "billetes" : "total",
+        denominations: count?.mode === "billetes" ? count.denominations : undefined,
+        cash,
+      }),
+      machines: {
+        declared: hasDeclared ? Math.round(Number(declaredMachines) || 0) : null,
+        registered: sTotals.tarjeta,
+      },
+      expected: closing.expected,
+      difference: closing.difference,
+      totals: sTotals,
+      notes: String(notes || "").trim(),
+    });
+    fireAndForget(updateDoc(doc(db, sessionsPath, session.id), patch), "No se pudo sincronizar el cierre de caja.");
+    return { ...session, ...patch };
   };
 
-  return (
-    <CashSessionContext.Provider value={value}>
-      {children}
-    </CashSessionContext.Provider>
-  );
+  const value = {
+    deviceId,
+    cajaLetter: settings.cajaLetter,
+    currentSession,
+    legacyOpenSession,
+    isLoading,
+    isSessionOpen: !!currentSession,
+    sessionOrders,
+    sessionMovements,
+    totals,
+    expectedCash,
+    lastInitialCash,
+    openSession,
+    addMovement,
+    closeSession,
+    fetchSessionData,
+  };
+
+  return <CashSessionContext.Provider value={value}>{children}</CashSessionContext.Provider>;
 };
