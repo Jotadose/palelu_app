@@ -13,8 +13,20 @@ export const LoginPage = () => {
     setLocalError("");
     try {
       await login(email, password);
-    } catch {
-      setLocalError("Correo o contraseña incorrectos.");
+    } catch (err) {
+      const messages = {
+        "auth/invalid-credential": "Correo o contraseña incorrectos.",
+        "auth/wrong-password": "Correo o contraseña incorrectos.",
+        "auth/user-not-found": "No existe un usuario con ese correo.",
+        "auth/invalid-email": "El correo no tiene un formato válido.",
+        "auth/user-disabled": "Este usuario está deshabilitado en Firebase.",
+        "auth/too-many-requests": "Demasiados intentos. Espera unos minutos o restablece la contraseña.",
+        "auth/network-request-failed": "Sin conexión con Firebase. Revisa tu internet.",
+        "auth/unauthorized-domain": "Este dominio no está autorizado en Firebase Authentication.",
+        "auth/operation-not-allowed": "El inicio con correo y contraseña está desactivado en Firebase.",
+      };
+      const code = err?.code || "desconocido";
+      setLocalError(`${messages[code] || "No se pudo iniciar sesión."} (${code})`);
     }
   };
 
