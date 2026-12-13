@@ -41,24 +41,28 @@ export const ExtrasEditor = ({ title, addLabel, items = [], onChange, placeholde
   );
 };
 
-const Hinted = ({ label, value, onChange, sales }) => (
-  <MoneyInput
-    label={label}
-    value={value}
-    onChange={onChange}
-    hint={sales !== undefined && sales !== value ? `según ventas: ${formatMoney(sales)}` : undefined}
-  />
+// Pista bajo el campo: lo registrado en ventas y, si hay arqueo, lo contado en caja.
+const hintOf = (value, sales, caja) => {
+  if (caja !== undefined && caja !== null) {
+    if (sales === caja && value === caja) return undefined;
+    return `según ventas: ${formatMoney(sales ?? 0)} · según caja: ${formatMoney(caja)}`;
+  }
+  return sales !== undefined && sales !== value ? `según ventas: ${formatMoney(sales)}` : undefined;
+};
+
+const Hinted = ({ label, value, onChange, sales, caja }) => (
+  <MoneyInput label={label} value={value} onChange={onChange} hint={hintOf(value, sales, caja)} />
 );
 
 // Campos del informe: ingresos y gastos, todos editables.
-// `input` es finance.input; `onChange(patch)`; `fromSales` opcional para mostrar la diferencia.
-export const FinanceFields = ({ input, onChange, fromSales, ivaMaquinas }) => (
+// `input` es finance.input; `onChange(patch)`; `fromSales` / `fromCaja` opcionales para mostrar la diferencia.
+export const FinanceFields = ({ input, onChange, fromSales, fromCaja, ivaMaquinas }) => (
   <div className="space-y-5">
     <section className="space-y-3">
       <h4 className="font-bold text-gray-800">💰 Ingresos</h4>
-      <Hinted label="Efectivo" value={input.efectivo} sales={fromSales?.efectivo} onChange={(v) => onChange({ efectivo: v })} />
-      <Hinted label="Máquinas (POS / tarjeta)" value={input.maquinas} sales={fromSales?.maquinas} onChange={(v) => onChange({ maquinas: v })} />
-      <Hinted label="Transferencia" value={input.transferencia} sales={fromSales?.transferencia} onChange={(v) => onChange({ transferencia: v })} />
+      <Hinted label="Efectivo" value={input.efectivo} sales={fromSales?.efectivo} caja={fromCaja?.efectivo} onChange={(v) => onChange({ efectivo: v })} />
+      <Hinted label="Máquinas (POS / tarjeta)" value={input.maquinas} sales={fromSales?.maquinas} caja={fromCaja?.maquinas} onChange={(v) => onChange({ maquinas: v })} />
+      <Hinted label="Transferencia" value={input.transferencia} sales={fromSales?.transferencia} caja={fromCaja?.transferencia} onChange={(v) => onChange({ transferencia: v })} />
       <ExtrasEditor
         title="Otro ingreso"
         addLabel="Agregar ingreso"

@@ -4,7 +4,8 @@ import { useToast } from "../contexts/ToastContext";
 import { ArrowLeftIcon, PrinterIcon, CopyIcon } from "./Icons";
 import { FinanceSection } from "./FinanceSection";
 import { useFinanceSettings } from "../hooks/useFinanceSettings";
-import { buildFinanceInput, fromSalesOf } from "../lib/finance";
+import { buildFinanceInput, fromSalesOf, fromCajaOf } from "../lib/finance";
+import { eventCashSummary } from "../lib/cashMath";
 import { buildEventSummary, formatCLP, summaryToText } from "../lib/inventoryMath";
 
 const paymentLabels = {
@@ -34,10 +35,12 @@ const Kpi = ({ title, value, hint, tone = "text-gray-800" }) => (
 // Informe de cierre. Lee event.summary; si el evento es viejo, lo calcula al vuelo.
 export const EventReport = ({ event, onBack, app, appId }) => {
   const { showToast } = useToast();
-  const { fetchEventInventory, fetchEventOrders, saveEventFinance } = useEvent();
+  const { fetchEventInventory, fetchEventOrders, fetchEventSessions, saveEventFinance } = useEvent();
   const { settings: financeSettings, save: saveFinanceSettings } = useFinanceSettings(app, appId);
   const [computed, setComputed] = useState(null);
   const [error, setError] = useState(false);
+  // Arqueo de las cajas del evento (solo si el informe aún no se guardó): undefined = cargando
+  const [cajaState, setCajaState] = useState(undefined);
 
   const stored = event.summary || null;
 
@@ -62,6 +65,26 @@ export const EventReport = ({ event, onBack, app, appId }) => {
   }, [event.id, stored]);
 
   const s = stored || computed;
+  const savedFinance = event.finance;
+
+  useEffect(() => {
+    if (savedFinance) return;
+    let cancelled = false;
+    setCajaState(undefined);
+    fetchEventSessions(event.id)
+      .then((sessions) => {
+        if (cancelled) return;
+        const open = sessions.some((x) => x.status === "open");
+        setCajaState(open ? null : fromCajaOf(eventCashSummary(sessions.filter((x) => x.status === "closed"))));
+      })
+      .catch(() => {
+        if (!cancelled) setCajaState(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [event.id, savedFinance]);
 
   const handleCopy = async () => {
     try {
@@ -124,8 +147,12 @@ export const EventReport = ({ event, onBack, app, appId }) => {
 
       {(() => {
         const saved = event.finance;
+        if (!saved && cajaState === undefined) {
+          return <p className="text-center text-gray-500 py-6">Calculando informe financiero...</p>;
+        }
         const fromSales = saved?.fromSales || fromSalesOf(s.sales.byPayment);
-        const initialInput = saved?.input || buildFinanceInput(fromSales, {}, financeSettings);
+        const fromCaja = saved ? saved.fromCaja : cajaState;
+        const initialInput = saved?.input || buildFinanceInput(fromCaja || fromSales, {}, financeSettings);
         return (
           <FinanceSection
             key={`${event.id}-${saved?.updatedAt?.toMillis?.() || "nuevo"}`}
@@ -133,12 +160,13 @@ export const EventReport = ({ event, onBack, app, appId }) => {
             fecha={event.date}
             initialInput={initialInput}
             fromSales={fromSales}
+            fromCaja={fromCaja || undefined}
             settings={financeSettings}
             onSaveSettings={saveFinanceSettings}
             followSettings={!saved}
             unsaved={!saved}
             pending={!!saved?.pending}
-            onSave={(input) => saveEventFinance(event.id, input, fromSales)}
+            onSave={(input) => saveEventFinance(event.id, input, fromSales, fromCaja || undefined)}
           />
         );
       })()}

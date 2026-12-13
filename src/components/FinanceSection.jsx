@@ -17,6 +17,7 @@ export const FinanceSection = ({
   editableHeader = false,
   initialInput,
   fromSales,
+  fromCaja,
   settings,
   onSaveSettings,
   followSettings = false,
@@ -129,7 +130,7 @@ export const FinanceSection = ({
           </div>
         )}
 
-        <FinanceFields input={effective} onChange={patch} fromSales={fromSales} ivaMaquinas={calc.ivaMaquinas} />
+        <FinanceFields input={effective} onChange={patch} fromSales={fromSales} fromCaja={fromCaja} ivaMaquinas={calc.ivaMaquinas} />
       </div>
 
       <FinanceResult input={effective} calc={calc} />

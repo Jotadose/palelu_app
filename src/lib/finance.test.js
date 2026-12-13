@@ -7,6 +7,7 @@ import {
   parseMoney,
   longDate,
   fromSalesOf,
+  fromCajaOf,
   buildFinanceInput,
   sumExtras,
 } from "./finance";
@@ -193,5 +194,19 @@ describe("formatos", () => {
     expect(inp.bencina).toBe(5);
     expect(inp.pctIVA).toBe(15.9);
     expect(inp.pctInversion).toBe(47);
+  });
+});
+
+describe("fromCajaOf", () => {
+  it("null sin cajas cerradas", () => {
+    expect(fromCajaOf({ efectivo: 0, maquinas: 0, transferencia: 0, cajas: 0 })).toBeNull();
+    expect(fromCajaOf(null)).toBeNull();
+  });
+  it("redondea el arqueo del evento", () => {
+    expect(fromCajaOf({ efectivo: 384000.4, maquinas: 100000, transferencia: 20000, cajas: 1 })).toEqual({
+      efectivo: 384000,
+      maquinas: 100000,
+      transferencia: 20000,
+    });
   });
 });

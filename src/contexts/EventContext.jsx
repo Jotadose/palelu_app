@@ -123,17 +123,29 @@ export const EventProvider = ({ children, app, appId, userId }) => {
     return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
   };
 
-  // Gastos de caja registrados durante el evento. cash_movements no guarda eventId,
-  // así que se enlazan por fecha: movimientos "expense" creados desde que se abrió el evento.
+  // Gastos de caja del evento: movimientos "expense" con su eventId (retiros e ingresos
+  // no son gastos). Los movimientos viejos no guardan eventId ni cajaLetter: solo esos se
+  // enlazan por fecha (creados desde que se abrió el evento).
   const fetchEventExpenses = async (event) => {
+    const movements = collection(db, `${dataPath(appId)}/cash_movements`);
+    const [byEvent, legacy] = await Promise.all([
+      getDocs(query(movements, where("eventId", "==", event.id))),
+      getDocs(query(movements, where("type", "==", "expense"))),
+    ]);
     const start = toMillis(event?.createdAt);
-    const snapshot = await getDocs(
-      query(collection(db, `${dataPath(appId)}/cash_movements`), where("type", "==", "expense"))
-    );
-    return snapshot.docs
+    const own = byEvent.docs.map((d) => ({ id: d.id, ...d.data() })).filter((m) => m.type === "expense");
+    const old = legacy.docs
       .map((d) => ({ id: d.id, ...d.data() }))
-      .filter((m) => toMillis(m.createdAt) >= start)
-      .sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
+      .filter((m) => !m.eventId && !m.cajaLetter && toMillis(m.createdAt) >= start);
+    return [...own, ...old].sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
+  };
+
+  // Sesiones de caja (abiertas y cerradas) del evento, para el arqueo del informe.
+  const fetchEventSessions = async (eventId) => {
+    const snapshot = await getDocs(
+      query(collection(db, `${dataPath(appId)}/cash_sessions`), where("eventId", "==", eventId))
+    );
+    return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
   };
 
   // --- Operaciones de stock (todas con increment() y en batch) ---
@@ -376,6 +388,7 @@ export const EventProvider = ({ children, app, appId, userId }) => {
       financeDoc = {
         input: finance.input,
         fromSales: fromSalesOf(summary.sales.byPayment),
+        ...(finance.fromCaja ? { fromCaja: finance.fromCaja } : {}),
         calc: financeReport(finance.input),
         pending: !!finance.pending,
         updatedAt: Timestamp.now(),
@@ -397,11 +410,12 @@ export const EventProvider = ({ children, app, appId, userId }) => {
   };
 
   // Guarda/actualiza event.finance (informe financiero editado o armado al vuelo).
-  const saveEventFinance = async (eventId, input, fromSales) => {
+  const saveEventFinance = async (eventId, input, fromSales, fromCaja) => {
     await updateDoc(doc(db, eventsPath, eventId), {
       finance: {
         input,
         fromSales,
+        ...(fromCaja ? { fromCaja } : {}),
         calc: financeReport(input),
         pending: false,
         updatedAt: Timestamp.now(),
@@ -420,6 +434,7 @@ export const EventProvider = ({ children, app, appId, userId }) => {
     fetchEventInventory,
     fetchEventOrders,
     fetchEventExpenses,
+    fetchEventSessions,
     createEvent,
     addToEvent,
     returnToWarehouse,

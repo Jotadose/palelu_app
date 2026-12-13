@@ -6,12 +6,13 @@ import { useEvent } from "../contexts/EventContext";
 import { FinanceFields, FinanceResult } from "./FinanceForm";
 import { FinanceSettingsPanel } from "./FinanceSettingsPanel";
 import { buildEventSummary, closingLine, expectedRemaining, formatCLP } from "../lib/inventoryMath";
-import { buildFinanceInput, financeReport, fromSalesOf, newExtra } from "../lib/finance";
+import { buildFinanceInput, financeReport, fromSalesOf, fromCajaOf, newExtra } from "../lib/finance";
+import { eventCashSummary } from "../lib/cashMath";
 
 // Cierre por conteo: una fila por producto con lo que volvió pre-rellenado.
 export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onCloseEvent, financeSettings, onSaveFinanceSettings }) => {
   const { showToast } = useToast();
-  const { fetchEventOrders, fetchEventExpenses } = useEvent();
+  const { fetchEventOrders, fetchEventExpenses, fetchEventSessions } = useEvent();
   const [step, setStep] = useState(1);
   const [orders, setOrders] = useState(null);
   const [fin, setFin] = useState(null); // expenses + incomes editables
@@ -19,6 +20,7 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
   const [counted, setCounted] = useState({});
   const [isLoading, setIsLoading] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [openCajas, setOpenCajas] = useState([]); // letras de cajas del evento aún abiertas
 
   // Al abrir, el conteo parte en lo esperado (taken - sold - waste)
   useEffect(() => {
@@ -33,17 +35,26 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
     setSkipFinance(false);
     setOrders(null);
     setFin(null);
+    setOpenCajas([]);
     // Ventas y gastos de caja del evento para pre-rellenar el paso de gastos
     let cancelled = false;
-    Promise.all([fetchEventOrders(event.id), fetchEventExpenses(event).catch(() => [])])
-      .then(([ords, exps]) => {
+    Promise.all([
+      fetchEventOrders(event.id),
+      fetchEventExpenses(event).catch(() => []),
+      fetchEventSessions(event.id).catch(() => []),
+    ])
+      .then(([ords, exps, sessions]) => {
         if (cancelled) return;
         const fromSales = fromSalesOf(buildEventSummary({ orders: ords }).sales.byPayment);
+        // Con todas las cajas del evento cerradas, el informe parte del arqueo real
+        const open = sessions.filter((s) => s.status === "open");
+        const fromCaja = open.length === 0 ? fromCajaOf(eventCashSummary(sessions.filter((s) => s.status === "closed"))) : null;
+        setOpenCajas(open.map((s) => s.cajaLetter || "?").sort());
         const st = financeSettings || {};
         setOrders(ords);
         setFin({
           ...buildFinanceInput(
-            fromSales,
+            fromCaja || fromSales,
             {
               gastosFijos: st.defaultGastosFijos,
               bencina: st.defaultBencina,
@@ -55,6 +66,7 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
             st
           ),
           fromSales,
+          fromCaja,
         });
       })
       .catch((e) => {
@@ -112,9 +124,11 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
       if (finInput) {
         const base = { ...finInput };
         delete base.fromSales;
+        delete base.fromCaja;
+        const fromCaja = fin.fromCaja || undefined;
         finance = skipFinance
-          ? { input: { ...base, gastosFijos: 0, bencina: 0, gastoProrrateado: 0, otrosGastos: [] }, pending: true }
-          : { input: base, pending: false };
+          ? { input: { ...base, gastosFijos: 0, bencina: 0, gastoProrrateado: 0, otrosGastos: [] }, pending: true, fromCaja }
+          : { input: base, pending: false, fromCaja };
       }
       await onCloseEvent(event.id, result, { orders, finance });
       showToast("Evento cerrado, stock devuelto a bodega");
@@ -130,6 +144,13 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
 
   if (!isOpen) return null;
 
+  const openCajasWarning = openCajas.length > 0 && (
+    <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-sm text-amber-900" role="alert">
+      Hay {openCajas.length} {openCajas.length === 1 ? "caja abierta" : "cajas abiertas"} ({openCajas.join(", ")}): ciérralas primero para usar el
+      arqueo real. Si continúas, el informe usa las ventas registradas.
+    </div>
+  );
+
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="🔚 Cerrar evento" size="lg" fullScreenMobile>
       <div className="space-y-4">
@@ -139,6 +160,7 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
         </div>
 
         {step === 1 && (<>
+        {openCajasWarning}
         <p className="text-sm text-gray-600">
           Cuenta lo que vuelve a bodega. Ya viene lleno con lo que debería quedar; cámbialo solo si el conteo es distinto.
         </p>
@@ -197,6 +219,7 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
         {step === 2 && (
           <div className="space-y-4">
             <h4 className="text-lg font-bold text-gray-800">Gastos del partido</h4>
+            {openCajasWarning}
             {!finInput ? (
               <p className="text-center text-gray-500 py-6">
                 {orders ? "No se pudieron cargar las ventas; puedes cerrar sin informe financiero." : "Cargando ventas y gastos..."}
@@ -204,11 +227,12 @@ export const EventCloseModal = ({ isOpen, onClose, event, eventInventory, onClos
             ) : (
               <>
                 <p className="text-sm text-gray-600">
-                  Ya viene lleno con las ventas, tus últimos gastos y los gastos de caja del evento. Todo se puede corregir.
+                  Ya viene lleno con {fin?.fromCaja ? "el arqueo de caja" : "las ventas"}, tus últimos gastos y los gastos de caja del evento. Todo se puede corregir.
                 </p>
                 <FinanceFields
                   input={finInput}
                   fromSales={fin.fromSales}
+                  fromCaja={fin.fromCaja || undefined}
                   ivaMaquinas={finCalc.ivaMaquinas}
                   onChange={(patch) => setFin((f) => ({ ...f, ...patch }))}
                 />

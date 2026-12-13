@@ -175,6 +175,16 @@ export const fromSalesOf = (byPayment = {}) => ({
   transferencia: Math.round(num(byPayment.transferencia)),
 });
 
+// Ingresos según el arqueo de caja (eventCashSummary); null si no hay cajas cerradas.
+export const fromCajaOf = (summary) =>
+  summary && num(summary.cajas) > 0
+    ? {
+        efectivo: Math.round(num(summary.efectivo)),
+        maquinas: Math.round(num(summary.maquinas)),
+        transferencia: Math.round(num(summary.transferencia)),
+      }
+    : null;
+
 // Arma el input completo del informe a partir de ventas + gastos + configuración.
 export const buildFinanceInput = (fromSales, expenses = {}, settings = {}) => {
   const s = { ...FINANCE_DEFAULTS, ...settings };

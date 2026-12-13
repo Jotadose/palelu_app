@@ -4,13 +4,14 @@ import { MoneyInput } from "../MoneyInput";
 import { useCashSession } from "../../contexts/CashSessionContext";
 import { useEvent } from "../../contexts/EventContext";
 import { useToast } from "../../contexts/ToastContext";
+import { SessionHistory } from "./SessionHistory";
 import { UnlockIcon, AlertCircleIcon } from "../Icons";
 
 const whenOf = (ts) =>
   ts?.toDate?.().toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short" }) || "";
 
 // Pantalla sin caja abierta en este dispositivo.
-export const OpenCajaView = ({ onCloseLegacy }) => {
+export const OpenCajaView = ({ app, appId, onCloseLegacy }) => {
   const { cajaLetter, openSession, lastInitialCash, legacyOpenSession } = useCashSession();
   const { currentEvent } = useEvent();
   const { showToast } = useToast();
@@ -55,6 +56,8 @@ export const OpenCajaView = ({ onCloseLegacy }) => {
           Abrir caja
         </Button>
       </form>
+
+      <SessionHistory app={app} appId={appId} />
     </div>
   );
 };

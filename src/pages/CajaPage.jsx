@@ -38,7 +38,7 @@ export const CajaPage = ({ app, appId }) => {
       {currentSession ? (
         <CajaTerminal app={app} appId={appId} onRequestClose={setCloseTarget} />
       ) : (
-        <OpenCajaView onCloseLegacy={closeLegacy} />
+        <OpenCajaView app={app} appId={appId} onCloseLegacy={closeLegacy} />
       )}
       <CloseCajaModal target={closeTarget} onClose={() => setCloseTarget(null)} onConfirm={confirmClose} />
     </>
